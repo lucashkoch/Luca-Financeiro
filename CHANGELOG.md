@@ -1,9 +1,103 @@
-## 1.7.8 — edição do saldo inicial da conta
+## 1.8.4 — corrigir divergências direto da comparação com o CSV
 
-- **Corrigido:** ao editar uma conta, o saldo inicial não era salvo — a tela dizia "atualizado", mas o valor continuava o mesmo. O botão da conta (antes "Fatura") agora é **Editar** e permite alterar nome, saldo inicial e, se houver cartão, fechamento e vencimento.
-- A API de edição de contas agora recusa campos desconhecidos com erro 422, em vez de responder sucesso sem salvar nada.
-- **Aviso de saldo negativo em transferências:** a transferência continua sendo gravada, mas o Luca avisa quando a conta de origem fica negativa e orienta a conferir o saldo inicial.
-- Alterar o saldo inicial muda o saldo atual na mesma proporção; os lançamentos existentes são mantidos.
+- Quando uma compra foi cobrada pelo banco em uma fatura, mas está no Luca com data da fatura anterior (por exemplo, cadastrada em 16/11 e cobrada em 17/11, com fechamento no dia 17), o resultado da comparação mostra o botão **"Mudar para 17/11"**. Um clique ajusta a data e a compra passa para a fatura certa.
+- Lançamentos que existem só no Luca ganharam o botão **"Excluir"** (com confirmação), útil para remover "acertos" criados para compensar essas diferenças.
+- Depois de cada correção, o "Ver fatura" e a comparação são atualizados automaticamente.
+- **273 testes aprovados.**
+
+## 1.8.3 — comparação com o CSV do banco muito mais precisa e faturas sem sobreposição
+
+### Comparar CSV (Minhas contas → Ver fatura)
+
+O comparador exigia a mesma data e o mesmo valor. Como o banco usa datas e nomes diferentes, quase nada batia. Agora (novo módulo `app/reconciliation.py`):
+
+- **O valor é a âncora**; data, nome e número da parcela só desempatam. Compras comuns podem estar até 5 dias deslocadas (o banco lança depois); parcelas e assinaturas, que o banco lança no início do ciclo, podem estar em qualquer data da fatura.
+- **Nomes diferentes** ("Apple.Com/Bill" × "iCloud", "Glx*Studio Barbearia" × "Barbeiro") deixam de impedir a correspondência.
+- **Soma de várias compras:** um lançamento do Luca igual à soma de várias linhas do banco (ou o contrário) é reconhecido, por exemplo, um "date" de R$ 226,25 = 5 compras.
+- **Recorrência já cobrada:** quando o banco já cobrou uma recorrência que no Luca ainda está prevista, a linha aparece como "Recorrência já cobrada".
+- **Avisos úteis:** parcela com número diferente ("4/12 no banco e 3/12 no Luca"), datas diferentes e compra lançada no Luca na fatura anterior (com a data sugerida).
+- **Valores repetidos** (dois iFood de R$ 12,99) são pareados em ordem de data.
+- **Explicação da diferença:** o resultado mostra por que o total do banco é diferente do total do "Ver fatura" (só no banco, só no Luca, previstos ainda não cobrados, saldo inicial) e a **diferença sem explicação**, que deve ser R$ 0,00.
+- Linhas do CSV fora do ciclo passam a ser contadas e informadas, em vez de descartadas em silêncio.
+
+### Faturas sem sobreposição
+
+- **Corrigido:** o "Ver fatura" incluía o dia do fechamento em **duas** faturas, e as compras desse dia apareciam na fatura que fechava e na seguinte. Agora, como no Nubank ("melhor dia de compra"), **a compra feita no dia do fechamento entra só na fatura seguinte**: a fatura vai do fechamento anterior até a véspera do fechamento. Os cards de resumo, a agenda e o comparador usam a mesma regra.
+- O total do "Ver fatura" mostra a conta completa: "lançado + recorrências previstas".
+- **272 testes aprovados** (novos: `tests/test_reconciliation.py`, com um extrato real anonimizado).
+
+## 1.8.2 — fatura paga não fica mais como "fatura atual"
+
+- **Corrigido:** depois que a fatura fechada era paga, ela continuava aparecendo como "Fatura atual" com R$ 0,00 até passar o dia do vencimento. Agora, quando a fatura fechada está quitada (ou não teve compras), o Luca mostra a fatura que está aberta. Pagamento parcial mantém a fatura fechada em destaque com o valor que falta.
+- O card mostra a situação: **Fatura fechada** (já fechou e aguarda pagamento: "vence em… · fechou em…") ou **Fatura aberta** (ainda recebe compras: "fecha em… · vence em…"). "Próximas faturas" virou **Faturas seguintes**, com a quantidade de faturas e o próximo vencimento.
+- "Ver fatura", a agenda dos próximos 30 dias, o alerta de vencimento e o `/credito` do Telegram seguem a mesma regra; o alerta de vencimento só aparece para fatura fechada e não paga.
+- **Testes que dependiam do calendário:** 6 testes com datas fixas (novembro/dezembro de 2026) ou que falhavam nos últimos dias de cada mês passaram a usar uma data congelada (`freeze_today` em `tests/conftest.py`). Um deles já falhava hoje. A suíte foi verificada simulando datas até 2028. **265 testes aprovados.**
+
+## 1.8.1 — revisão de layout em todas as telas
+
+Todas as páginas e janelas foram medidas automaticamente em quatro tamanhos de tela (notebook 1366×768, tablet, celular comum e celular de 320px) e corrigidas:
+
+- **Pagar fatura do cartão:** os campos ficavam desalinhados porque um rótulo longo quebrava em duas linhas, e no celular o texto do botão saía para fora. Rótulos agora são "Fatura de qual conta" e "Pago com qual conta", com a explicação no subtítulo; o botão é "Registrar pagamento".
+- **Menu lateral sem rolagem:** em notebooks com 768px de altura, "Configurações" ficava abaixo da tela e não havia como chegar nele (no celular pequeno, também "Relatórios"). O menu ficou mais compacto em telas baixas e passa a rolar quando necessário.
+- **Próximas faturas no celular:** a coluna Valor ficava escondida; agora vencimento e valor aparecem sempre.
+- **Configurações no celular:** importação de CSV, botão da documentação e campo de nova forma de pagamento saíam da tela. O campo de nova forma de pagamento ganhou o visual dos demais campos.
+- **Celular pequeno:** botão Sair, avisos da Visão geral, lista de categorias e agenda não saem mais da tela; o título da página reduz o tamanho em vez de quebrar a palavra.
+- **Tablet:** painéis da Visão geral em uma coluna e nomes de contas sem corte.
+- Botões do rodapé das janelas podem quebrar linha; seletor de arquivo com o mesmo visual dos botões.
+- Teste automático impede que rótulos longos demais voltem aos formulários de duas colunas. **260 testes aprovados.**
+
+## 1.8.0 — agenda financeira, alertas e revisão completa
+
+### Novidades
+
+- **Pontos de atenção na Visão geral:** conta negativa, limite mensal a partir de 80%, fatura vencendo em até 5 dias, fatura anterior em aberto, acerto com pessoa atrasado e recorrência parada por estar ligada a uma conta arquivada. Cada aviso abre a tela onde se resolve.
+- **Próximos 30 dias:** lançamentos com data futura, recorrências, faturas do cartão e acertos com vencimento, em ordem de data.
+- **Saldo previsto no fim do mês:** saldo de hoje + entradas − saídas previstas (recorrências, lançamentos agendados e faturas). Acertos com pessoas aparecem na agenda, mas ficam fora da estimativa.
+- **Aviso de limite ao registrar despesa** (painel, chat e Telegram): "Você já usou 85% do limite de Mercado" ou "Limite ultrapassado".
+- **Telegram: comando /agenda** com vencimentos, previsão e alertas. Recusas de validação agora mostram o motivo ("a conta ainda tem saldo…") em vez de um erro genérico, e transferências que deixam a origem negativa trazem aviso.
+- **Instalável no celular:** manifesto e ícones para "Adicionar à tela inicial" (Android e iPhone).
+- Formulário de lançamento avisa que **Receita no Crédito** é estorno do cartão e não entra no saldo da conta.
+
+### Correções
+
+- **Interpretador de frases:**
+  - transferências seguem as preposições ("mandei 100 pra Revolut da Caixa" agora é Caixa → Revolut);
+  - "transferi 100 pra Caixa" usa a conta padrão como origem;
+  - "guardei/apliquei 200 na Reserva" vira transferência para a conta de poupança ou investimento;
+  - compra parcelada sem dizer "crédito" passa a ser no crédito (antes falhava ao salvar);
+  - "estorno/cashback" é receita;
+  - descrições sem sobras ("pro joão" → "joão", "do condomínio" → "condomínio", "almoço dia 10" → "almoço");
+  - "posto" classificado como Veículo.
+- **Editar lançamento com conta, categoria ou forma de pagamento arquivada** falhava (erro interno ou recusa). Agora o formulário mostra o valor arquivado e permite alterar os demais campos.
+- **Celular:** valores dos cards do painel não são mais cortados ("R$ 5.78…") e os títulos do menu recolhido não vazam sobre o conteúdo.
+- Erros inesperados agora são registrados no log com a rota e mostram uma mensagem clara, em vez de "Erro 500".
+- Recorrências recusam categoria ou descrição vazias; movimentos de meta recusam datas inválidas; prévias expiradas do Telegram são limpas.
+- **258 testes automatizados aprovados** (20 novos em `tests/test_v18.py` e `tests/test_parser_v18.py`).
+
+## 1.7.9 — acabamento da tela de contas e lançamentos
+
+- **O tipo da conta pode ser alterado** na edição (conta corrente, poupança, carteira, investimento, outro). O saldo e o histórico não mudam. Cartões antigos continuam com tipo fixo.
+- **Arquivar conta** virou um ícone no canto superior direito do card; saiu do rodapé.
+- **Espaçamento do formulário de conta** revisado; o endereço dos arquivos de estilo mudou, então o navegador carrega o visual novo sem precisar limpar o cache.
+- **Dividir lançamento entre categorias removido da interface.** Divisões já existentes continuam valendo nos relatórios e limites, e a API foi mantida.
+
+## 1.7.8 — contas mais claras, transferências visíveis e revisão de textos
+
+### Funcionalidades que faltavam
+
+- **Transferências e pagamentos de fatura agora aparecem em Lançamentos**, no painel "Transferências e pagamentos de fatura", e podem ser **excluídos** (antes só dava para criar, sem ver nem desfazer). O painel segue o filtro de conta e período e some quando há filtro de tipo, categoria, forma de pagamento ou texto. Excluir devolve os saldos e a dívida do cartão ao que eram. Novo endpoint `DELETE /credit-payments/{id}`.
+- **Metas podem ser arquivadas** pelo botão × no card (a API já existia, a tela não oferecia).
+- **Exportação de CSV com filtros:** em Lançamentos, "Exportar lista (CSV)" baixa exatamente o que está na lista; em Relatórios, "Exportar mês (CSV)" baixa o mês selecionado (antes baixava tudo, sem avisar). O nome do arquivo inclui a conta quando filtrada.
+- **Botão "Lançamentos" em cada conta**, que abre a lista já filtrada pela conta, em todo o período.
+- **Edição de contas:** o saldo inicial agora é salvo (antes a tela dizia "atualizado" sem gravar). Nome e "conta padrão" também são salvos. A API recusa campos desconhecidos.
+- **Aviso de saldo negativo** quando uma transferência deixa a conta de origem negativa.
+
+### Textos e organização
+
+- Formulário de conta em três seções: **1 · Dados da conta** (nome, tipo, saldo inicial da conta), **2 · Cartão de crédito desta conta** (opcional: fechamento e vencimento) e **3 · Preferências**. O tipo fica bloqueado na edição, com explicação. O botão "Fatura" dos cards virou "Editar".
+- "Quitar compras no crédito" virou **Pagar fatura do cartão**, com campos e mensagens reescritos.
+- "Orçamento" virou "limite" em todas as mensagens, para combinar com "Limites mensais".
+- "Pagamento" virou "Forma de pagamento" na tela de recorrências.
 
 ## 1.7.7 — revisão geral: segurança, robustez e conveniências
 

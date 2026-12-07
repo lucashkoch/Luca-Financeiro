@@ -6,7 +6,11 @@ O Luca é um aplicativo para organizar as finanças pessoais. Nele você pode re
 
 Os lançamentos podem ser feitos pelo painel no navegador ou por uma conversa com o bot do Telegram. O assistente entende mensagens em português e mostra uma prévia para você conferir antes de salvar.
 
-**Versão atual:** 1.7.8  
+**Versão atual:** 1.8.4  
+
+### Novidades da versão 1.8.0
+
+Pontos de atenção e agenda dos próximos 30 dias na Visão geral, saldo previsto no fim do mês, aviso de limite ao registrar despesas, comando `/agenda` no Telegram, instalação no celular (tela inicial) e uma revisão completa com correções no interpretador de frases, na edição de lançamentos com dados arquivados e no layout do celular. Não há migração de banco. Consulte `GUIA-LUCA-1.8.4.md`. A 1.8.1 corrige o layout de várias telas, a 1.8.2 deixa de mostrar a fatura já paga como fatura atual a 1.8.3 torna a comparação com o CSV do banco muito mais precisa e a 1.8.4 permite corrigir as divergências com um clique.
 
 ### Novidades da versão 1.7.7
 
