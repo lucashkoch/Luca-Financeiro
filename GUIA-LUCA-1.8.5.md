@@ -55,3 +55,5 @@ No resultado de **Comparar CSV**, compras que o banco cobrou nesta fatura, mas q
 ## Novidades da 1.8.5
 
 Em **Comparar CSV**, o quadro **Sugestões de agrupamento** mostra lançamentos seus que parecem ser a soma de várias compras do banco (por exemplo, tudo o que você consumiu num rolê). Desmarque o que não fez parte e clique em **Confirmar**. Para agrupar sem sugestão, marque "agrupar" nas linhas "Só no Nubank" e escolha o lançamento no quadro **Agrupar compras do banco em um lançamento seu**. O Luca lembra dos agrupamentos nas próximas comparações. A tabela nova é criada sozinha na primeira execução.
+
+No **Ver fatura**, os botões **‹ Anterior** e **Próxima ›** ao lado do mês trocam de fatura com um clique.

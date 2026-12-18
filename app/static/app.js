@@ -745,6 +745,10 @@ $('#friend-settlement-date').value=isoDateToBR(todayISO());
   const toggleRecurring=e.target.closest('[data-toggle-recurring]');if(toggleRecurring){const active=toggleRecurring.dataset.active==='true';const nextDue=toggleRecurring.dataset.nextDue||'';if(!active&&nextDue&&nextDue<todayISO()&&!confirm(`A próxima ocorrência está vencida desde ${fmtDate(nextDue)}. Ao reativar, o Luca poderá recuperar as ocorrências atrasadas e gerar mais de um lançamento. Deseja continuar?`))return;try{await api(`/recurring/${toggleRecurring.dataset.toggleRecurring}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({active:!active})});await renderRecurring();showNotice(active?'Recorrência pausada. Ela não gerará novos lançamentos.':'Recorrência reativada.');}catch(err){showNotice(err.message,'error');}}
   const selectFriend=e.target.closest('[data-select-friend]');if(selectFriend){$('#friend-person-filter').value=selectFriend.dataset.selectFriend;await renderFriends();$('#friend-person-report').scrollIntoView({behavior:'smooth',block:'nearest'});}
  });
+// Previous / next statement: shift the closing month and reuse the month field's change handler.
+function shiftStatementMonth(delta){const input=$('#statement-month'),[y,m]=(input.value||monthNow()).split('-').map(Number),d=new Date(y,m-1+delta,1);input.value=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;input.dispatchEvent(new Event('change'));}
+$('#statement-prev').addEventListener('click',()=>shiftStatementMonth(-1));
+$('#statement-next').addEventListener('click',()=>shiftStatementMonth(1));
 $('#statement-month').addEventListener('change',()=>{$('#statement-reconciliation-result').innerHTML='';$('#statement-reconciliation-form').reset();loadStatement();});
 $('#generate-recurring').addEventListener('click',async()=>{if(!confirm('Gerar todos os lançamentos recorrentes vencidos até hoje?'))return;try{const r=await api('/recurring/generate',{method:'POST'});showNotice(`${r.generated} lançamento(s) gerado(s).`);await renderRecurring();await refreshAll();}catch(e){showNotice(e.message,'error');}});
 

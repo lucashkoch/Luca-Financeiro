@@ -8,6 +8,7 @@ Para quem lança, por exemplo, tudo o que consumiu num rolê como um único lan�
 - **Agrupamento nunca é automático:** numa noite com muitas compras pequenas, sempre há alguma combinação que fecha um valor redondo por coincidência. Antes, o "date" de 5 compras era agrupado sozinho; agora aparece como sugestão de **soma exata** para confirmar uma vez.
 - **Valores quase iguais** (até 1% ou R$ 2, mínimo de 10 centavos) com data próxima são pareados mesmo com nomes diferentes, com o aviso "valor diferente" (ex.: Airbnb R$ 83,35 no banco e R$ 83,34 no Luca).
 - A explicação da diferença mostra os grupos e pares com valor diferente, e continua chegando a "diferença sem explicação: R$ 0,00".
+- **"Ver fatura" com botões "‹ Anterior" e "Próxima ›"** para pular entre faturas sem mexer no seletor de mês.
 - **274 testes aprovados.**
 
 ## 1.8.4 — corrigir divergências direto da comparação com o CSV
