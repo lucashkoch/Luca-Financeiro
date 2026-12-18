@@ -239,11 +239,11 @@ def test_friend_person_report_filter_and_print_are_available():
 def test_luca_brand_assets_are_used_in_app_login_and_favicon():
     html = (ROOT / "app/static/index.html").read_text(encoding="utf-8")
     auth_html = (ROOT / "app/static/auth.html").read_text(encoding="utf-8")
-    assert 'src="/static/luca-mark.png?v=1.8.4"' in html
-    assert 'src="/static/luca-mark.png?v=1.8.4"' in html
-    assert 'src="/static/luca-logo-full.png?v=1.8.4"' in auth_html
-    assert 'href="/static/luca-mark.png?v=1.8.4"' in html
-    assert 'href="/static/luca-mark.png?v=1.8.4"' in auth_html
+    assert 'src="/static/luca-mark.png?v=1.8.5"' in html
+    assert 'src="/static/luca-mark.png?v=1.8.5"' in html
+    assert 'src="/static/luca-logo-full.png?v=1.8.5"' in auth_html
+    assert 'href="/static/luca-mark.png?v=1.8.5"' in html
+    assert 'href="/static/luca-mark.png?v=1.8.5"' in auth_html
     for asset in ("luca-mark.png", "luca-logo-full.png"):
         path = ROOT / "app/static" / asset
         assert path.is_file() and path.stat().st_size > 1000
@@ -327,7 +327,7 @@ def test_financial_productivity_features_are_available_in_ui():
     assert "api('/transactions/page?'" in js
     assert 'id="monthly-review-card"' in html
     assert "api(`/monthly-review?period=" in js
-    assert 'id="split-modal"' not in html and "data-split-tx" not in js  # split UI was removed in 1.8.4
+    assert 'id="split-modal"' not in html and "data-split-tx" not in js  # split UI was removed in 1.8.5
     assert "data-toggle-recurring" in js
     assert "include_inactive=true" in js
     assert "CSV" in js

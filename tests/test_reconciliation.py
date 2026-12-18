@@ -69,7 +69,7 @@ FORECASTS = [
 ]
 
 
-def run():
+def run(confirm_suggestions=False):
     bank = [{"source_line": i + 2, "date": d(day), "title": title, "signed_cents": cents(amount)}
             for i, (day, title, amount) in enumerate(BANK)]
     luca = [{"id": i, "date": d(day), "title": title, "signed_cents": cents(amount), "installment_number": n,
@@ -77,15 +77,19 @@ def run():
             for i, day, title, amount, n, total, rec in LUCA]
     forecasts = [{"recurring_rule_id": i, "date": d(day), "title": title, "signed_cents": cents(amount)}
                  for i, day, title, amount in FORECASTS]
-    return reconcile(bank, luca, forecasts)
+    result = reconcile(bank, luca, forecasts)
+    if confirm_suggestions:   # what the user does by clicking "Confirmar" on each suggestion
+        links = [{"luca_id": sg["luca_id"], "bank_keys": sg["bank_keys"]} for sg in result["suggestions"]]
+        result = reconcile(bank, luca, forecasts, links)
+    return result
 
 
 def by_title(result):
     return {(item["title"], item["amount"], item["date"]): item for item in result["bank_items"]}
 
 
-def test_every_bank_line_is_explained():
-    result = run()
+def test_every_bank_line_is_explained_after_confirming_suggestions():
+    result = run(confirm_suggestions=True)
     assert [item["title"] for item in result["bank_items"] if item["status"] == "only_nubank"] == []
 
 
@@ -122,7 +126,12 @@ def test_recurrence_already_charged_and_pending_recurrences():
 
 
 def test_one_luca_entry_equal_to_the_sum_of_five_bank_lines():
-    result = run()
+    # Never grouped automatically: it is offered as an exact-sum suggestion...
+    [suggestion] = run()["suggestions"]
+    assert suggestion["luca_title"] == "date" and suggestion["exact"] and suggestion["difference"] == "0.00"
+    assert len(suggestion["lines"]) == 5
+    # ...and becomes a group once confirmed.
+    result = run(confirm_suggestions=True)
     group = [item for item in result["bank_items"] if item["status"] == "matched_group"]
     assert sorted((item["title"], item["amount"]) for item in group) == sorted([
         ("Pop 20nov 00h08min", "24.90"), ("Cafe Central", "60.40"), ("Bar Exemplo e Cia L", "67.00"),
@@ -131,7 +140,7 @@ def test_one_luca_entry_equal_to_the_sum_of_five_bank_lines():
 
 
 def test_only_the_manual_adjustment_is_left_in_luca_and_totals_close():
-    result = run()
+    result = run(confirm_suggestions=True)
     assert [item["title"] for item in result["luca_only"]] == ["Acerto fatura"]
     bank_total = sum(item["signed_cents"] for item in result["bank_items"])
     luca_expenses = sum(cents(amount) for _, _, _, amount, *_ in LUCA if not amount.startswith("-"))
@@ -185,3 +194,68 @@ def test_api_suggests_moving_an_entry_registered_in_the_previous_statement(tmp_p
         second = compare()
         assert second["difference"] == "0.00" and second["explanation"] == []
         assert all("move_luca_id" not in item for item in second["bank_items"])
+
+
+def _api_client(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.database import init_db
+    from app.main import app
+
+    monkeypatch.setenv("LUCA_TESTING", "1")
+    monkeypatch.setenv("LUCA_DATABASE_PATH", str(tmp_path / "luca.db"))
+    monkeypatch.setenv("LUCA_CONTROL_DATABASE_PATH", str(tmp_path / "control.db"))
+    init_db()
+    return TestClient(app)
+
+
+NIGHT_OUT_CSV = ("date,title,amount\n"
+                 '2026-12-15,Airbnb * Hm123 - Parcela 1/6,"83,35"\n'
+                 '2026-12-07,Bareeventossistem,"13,00"\n'
+                 '2026-12-07,Bareeventossistem,"13,00"\n'
+                 '2026-12-07,Keko Eventos,"15,00"\n'
+                 '2026-12-07,Bareeventossistem,"20,00"\n'
+                 '2026-12-07,Juistreet Experience,"34,90"\n'
+                 '2026-12-06,Bareeventossistem,"26,00"\n'
+                 '2026-12-06,Loja Molon,"40,97"\n'
+                 '2026-12-06,Mp *Royalecafe,"30,00"\n'
+                 '2026-12-06,Supermercado Michel,"51,90"\n').encode("utf-8")
+
+
+def test_near_amounts_pair_and_night_out_is_suggested_then_remembered(tmp_path, monkeypatch):
+    with _api_client(tmp_path, monkeypatch) as client:
+        bank = client.post("/accounts", json={"name": "Nubank", "account_type": "checking", "closing_day": 17, "due_day": 24}).json()["id"]
+        ids = {}
+        for day, desc, amount in (("2026-12-12", "Airbnb", "83.34"), ("2026-12-06", "Role connection", "244.90")):
+            ids[desc] = client.post("/transactions", json={"account_id": bank, "kind": "expense", "amount": amount, "description": desc,
+                                                           "payment_method": "credit", "occurred_at": f"{day}T12:00:00"}).json()["items"][0]["id"]
+        compare = lambda: client.post(f"/cards/{bank}/reconciliation/preview?year=2026&month=12",
+                                      files={"file": ("nubank.csv", NIGHT_OUT_CSV, "text/csv")}).json()
+        first = compare()
+        airbnb = next(item for item in first["bank_items"] if item["title"].startswith("Airbnb"))
+        assert airbnb["status"] == "matched" and airbnb["luca_title"] == "Airbnb"
+        assert any("Valor diferente" in note for note in airbnb["notes"])
+        assert first["unexplained_difference"] == "0.00"
+
+        # Role connection (244,90) is not an exact sum: it becomes a suggestion, never an automatic match.
+        [suggestion] = first["suggestions"]
+        assert suggestion["luca_title"] == "Role connection"
+        bank_sum = float(suggestion["bank_sum"])
+        assert 244.90 * 0.85 <= bank_sum <= 246.90 and len(suggestion["lines"]) >= 2
+        assert all(line["date"] in {"2026-12-06", "2026-12-07"} for line in suggestion["lines"])
+        assert any(item["title"] == "Role connection" for item in first["luca_only"])
+
+        # The user confirms the suggestion; the next comparison remembers it.
+        saved = client.post(f"/cards/{bank}/reconciliation/links",
+                            json={"transaction_id": ids["Role connection"], "bank_keys": suggestion["bank_keys"]})
+        assert saved.status_code == 200, saved.text
+        second = compare()
+        linked = [item for item in second["bank_items"] if item.get("linked")]
+        assert len(linked) == len(suggestion["lines"]) and {item["luca_title"] for item in linked} == {"Role connection"}
+        assert second["suggestions"] == [] and all(item["title"] != "Role connection" for item in second["luca_only"])
+        assert second["unexplained_difference"] == "0.00"
+        if bank_sum != 244.90:
+            assert any(line["kind"] == "amount_difference" and "Role connection" in line["label"] for line in second["explanation"])
+
+        assert client.delete(f"/cards/{bank}/reconciliation/links/{ids['Role connection']}").status_code == 200
+        assert compare()["suggestions"]   # back to a suggestion
+        assert client.post(f"/cards/{bank}/reconciliation/links", json={"transaction_id": 999, "bank_keys": suggestion["bank_keys"]}).status_code == 404

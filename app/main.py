@@ -45,7 +45,7 @@ from .category_learning import explicit_category_requested, save_category_prefer
 from .finance import account_to_dict, calculate_account_balance, as_iso, credit_debt_breakdown, credit_statement_overview, format_brl, money, month_add, next_recurring_date, recurring_occurrences_between, _has_matching_recurring_transaction, to_cents, transaction_to_dict
 from .telegram_bot import TelegramBot
 
-APP_VERSION = "1.8.4"
+APP_VERSION = "1.8.5"
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 # On a Linux server the system clock is usually UTC. Setting TZ in .env (for
 # example TZ=America/Sao_Paulo) keeps "today", due dates and recurrences aligned
@@ -342,7 +342,7 @@ class AccountCreate(BaseModel):
 
 
 class AccountUpdate(BaseModel):
-    # Unknown fields are rejected: before 1.8.4 a field such as initial_balance
+    # Unknown fields are rejected: before 1.8.5 a field such as initial_balance
     # was silently ignored while the API answered "updated".
     model_config = ConfigDict(extra="forbid")
 
@@ -2075,7 +2075,7 @@ def _card_statement_dates(card, year: int, month: int) -> tuple[date, date, date
     previous_close = date(previous_month.year, previous_month.month, min(closing_day, calendar.monthrange(previous_month.year, previous_month.month)[1]))
     # Each purchase belongs to exactly one statement. As in Nubank ("melhor dia de compra"),
     # a purchase made on the closing day already goes to the next statement, so a statement
-    # covers [previous closing day, closing day - 1]. Before 1.8.4 both closing days were
+    # covers [previous closing day, closing day - 1]. Before 1.8.5 both closing days were
     # included and boundary purchases were listed in two statements.
     start_date = previous_close
     period_end = close_date - timedelta(days=1)
@@ -2207,7 +2207,14 @@ async def preview_card_reconciliation(
                     forecasts.append({"recurring_rule_id": int(rule["id"]), "date": occurrence,
                                       "title": rule["description"], "signed_cents": int(rule["amount_cents"])})
 
-    result = reconcile(bank_rows, luca_rows, forecasts)
+        link_rows = conn.execute(
+            "SELECT transaction_id,bank_key FROM reconciliation_links WHERE account_id=? ORDER BY id", (card_id,)
+        ).fetchall()
+    links: dict[int, list[str]] = {}
+    for link in link_rows:
+        links.setdefault(int(link["transaction_id"]), []).append(link["bank_key"])
+    result = reconcile(bank_rows, luca_rows, forecasts,
+                       [{"luca_id": luca_id, "bank_keys": keys} for luca_id, keys in links.items()])
     luca_by_id = {row["id"]: row for row in luca_rows}
     in_period = [row for row in luca_rows if not row["before_period"]]
     launched_cents = sum(row["signed_cents"] for row in in_period) + opening_balance_cents
@@ -2222,7 +2229,8 @@ async def preview_card_reconciliation(
     counted_earlier: set[int] = set()
     for item in result["bank_items"]:
         if item["status"] == "only_nubank":
-            explain("only_bank", f"Só no Nubank: {item['title']} ({date.fromisoformat(item['date']).strftime('%d/%m')})", item["signed_cents"])
+            suggested = f", sugerido para “{item['suggested_for']}”" if item.get("suggested_for") else ""
+            explain("only_bank", f"Só no Nubank{suggested}: {item['title']} ({date.fromisoformat(item['date']).strftime('%d/%m')})", item["signed_cents"])
         elif item.get("luca_id") in luca_by_id and luca_by_id[item["luca_id"]]["before_period"]:
             earlier = luca_by_id[item["luca_id"]]
             # Lets the panel offer a one-click date fix for the Luca entry.
@@ -2238,6 +2246,10 @@ async def preview_card_reconciliation(
         explain("only_luca", f"Só no Luca: {row['title']} ({row['date'].strftime('%d/%m')})", -row["signed_cents"])
     for row in result["pending_forecasts"]:
         explain("pending_forecast", f"Previsto no Luca e ainda não cobrado: {row['title']} ({row['date'].strftime('%d/%m')})", -row["signed_cents"])
+    for item in result["differences"]:
+        label = "Agrupado por você com valor diferente" if item["kind"] == "linked_group" else "Valor diferente"
+        explain("amount_difference", f"{label}: {item['luca_title']} (banco R$ {format_brl(Decimal(item['bank_cents']) / 100)}, "
+                f"Luca R$ {format_brl(Decimal(item['luca_cents']) / 100)})", item["bank_cents"] - item["luca_cents"])
     if opening_balance_cents:
         explain("opening_balance", "Saldo inicial de fatura cadastrado no Luca", -opening_balance_cents)
     difference = bank_total - luca_total
@@ -2264,8 +2276,48 @@ async def preview_card_reconciliation(
                       for row in result["luca_only"]],
         "pending_forecasts": [{"title": row["title"], "date": row["date"].isoformat(), "amount": money(row["signed_cents"])}
                               for row in result["pending_forecasts"]],
+        "suggestions": result["suggestions"],
         "read_only": True,
     }
+
+
+class ReconciliationLink(BaseModel):
+    transaction_id: int = Field(gt=0)
+    bank_keys: list[str] = Field(min_length=1, max_length=40)
+
+
+@app.post("/cards/{card_id}/reconciliation/links", tags=["Cartões"])
+def save_reconciliation_link(card_id: int, payload: ReconciliationLink):
+    """Remember that these bank lines are the Luca entry (e.g. everything consumed at a party)."""
+    keys = list(dict.fromkeys(key.strip() for key in payload.bank_keys if key and key.strip()))
+    if not keys or any(len(key) > 300 or key.count("|") < 2 for key in keys):
+        raise HTTPException(status_code=422, detail="Linhas do banco inválidas.")
+    with get_connection() as conn:
+        get_account_or_404(conn, card_id)
+        transaction = conn.execute(
+            "SELECT id,description FROM transactions WHERE id=? AND account_id=? AND payment_method='credit'",
+            (payload.transaction_id, card_id),
+        ).fetchone()
+        if not transaction:
+            raise HTTPException(status_code=404, detail="Lançamento no crédito desta conta não encontrado.")
+        # A bank line belongs to one entry only: moving it to a new group removes it from the old one.
+        conn.execute("DELETE FROM reconciliation_links WHERE account_id=? AND transaction_id=?", (card_id, payload.transaction_id))
+        conn.executemany(
+            "INSERT INTO reconciliation_links(account_id,transaction_id,bank_key) VALUES(?,?,?) "
+            "ON CONFLICT(account_id,bank_key) DO UPDATE SET transaction_id=excluded.transaction_id",
+            [(card_id, payload.transaction_id, key) for key in keys],
+        )
+    return {"transaction_id": payload.transaction_id, "linked": len(keys),
+            "message": f"{len(keys)} linha(s) do banco agrupada(s) com “{transaction['description']}”."}
+
+
+@app.delete("/cards/{card_id}/reconciliation/links/{transaction_id}", tags=["Cartões"])
+def delete_reconciliation_link(card_id: int, transaction_id: int):
+    with get_connection() as conn:
+        cursor = conn.execute("DELETE FROM reconciliation_links WHERE account_id=? AND transaction_id=?", (card_id, transaction_id))
+        if not cursor.rowcount:
+            raise HTTPException(status_code=404, detail="Agrupamento não encontrado.")
+    return {"message": "Agrupamento desfeito."}
 
 
 @app.get("/cards/{card_id}/statement", tags=["Cartões"])

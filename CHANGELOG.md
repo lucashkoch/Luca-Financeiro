@@ -1,3 +1,15 @@
+## 1.8.5 — agrupar compras do banco em um lançamento seu
+
+Para quem lança, por exemplo, tudo o que consumiu num rolê como um único lançamento:
+
+- **Sugestões de agrupamento:** o comparador mostra lançamentos seus que parecem ser a soma de várias compras do banco: soma exata em até 3 dias, ou aproximada no mesmo dia e na madrugada seguinte (quando parte foi paga fora do cartão). Cada compra sugerida tem uma caixinha para desmarcar o que não fez parte; a soma e a diferença são atualizadas na hora.
+- **Agrupamento manual:** marque "agrupar" nas linhas "Só no Nubank" e escolha o lançamento do Luca que as representa.
+- **O Luca lembra:** agrupamentos confirmados ficam salvos (tabela `reconciliation_links`) e valem nas próximas comparações. "Desfazer agrupamento" remove.
+- **Agrupamento nunca é automático:** numa noite com muitas compras pequenas, sempre há alguma combinação que fecha um valor redondo por coincidência. Antes, o "date" de 5 compras era agrupado sozinho; agora aparece como sugestão de **soma exata** para confirmar uma vez.
+- **Valores quase iguais** (até 1% ou R$ 2, mínimo de 10 centavos) com data próxima são pareados mesmo com nomes diferentes, com o aviso "valor diferente" (ex.: Airbnb R$ 83,35 no banco e R$ 83,34 no Luca).
+- A explicação da diferença mostra os grupos e pares com valor diferente, e continua chegando a "diferença sem explicação: R$ 0,00".
+- **274 testes aprovados.**
+
 ## 1.8.4 — corrigir divergências direto da comparação com o CSV
 
 - Quando uma compra foi cobrada pelo banco em uma fatura, mas está no Luca com data da fatura anterior (por exemplo, cadastrada em 16/11 e cobrada em 17/11, com fechamento no dia 17), o resultado da comparação mostra o botão **"Mudar para 17/11"**. Um clique ajusta a data e a compra passa para a fatura certa.

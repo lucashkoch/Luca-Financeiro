@@ -276,6 +276,16 @@ def init_db() -> None:
                 UNIQUE(account_id, source_hash)
             );
 
+            -- Bank statement lines the user grouped with a Luca entry in the CSV comparison.
+            CREATE TABLE IF NOT EXISTS reconciliation_links (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+                transaction_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+                bank_key TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(account_id, bank_key)
+            );
+
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
