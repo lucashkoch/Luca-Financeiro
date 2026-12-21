@@ -658,3 +658,19 @@ input[type=file]::file-selector-button:hover{border-color:var(--primary)}
 .statement-total-detail{display:block;margin-top:4px;font-size:12px;font-weight:600;color:var(--muted);letter-spacing:0}
 .recon-legend{margin:-4px 0 8px}
 .danger-text{color:var(--red)!important}
+
+/* v1.8.5 — agrupamento no comparador */
+.recon-suggestion{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap;padding:12px 14px;margin:8px 0;border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:12px;background:var(--surface2)}
+.recon-suggestion>div:first-child{flex:1 1 260px;min-width:0}
+.recon-suggestion ul{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:4px}
+.recon-suggestion li{display:flex;justify-content:space-between;gap:10px;font-size:12px}
+.recon-suggestion li span{color:var(--muted);min-width:0;overflow-wrap:anywhere}
+.recon-suggestion-actions{display:flex;gap:8px;flex-wrap:wrap}
+.recon-group-panel{margin:14px 0;padding:12px 14px;border:1px dashed var(--line);border-radius:12px}
+.recon-group-panel h4{margin:0 0 6px}
+.recon-group-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.recon-group-row select{max-width:100%;min-width:0;flex:1 1 220px}
+.recon-pick{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--muted);white-space:nowrap;cursor:pointer}
+.recon-group-row select{height:38px;padding:0 10px;border:1px solid var(--line);border-radius:10px;background:var(--field,var(--surface2));color:var(--ink);font:inherit;font-size:13px}
+.statement-nav{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.statement-nav input{min-width:0}

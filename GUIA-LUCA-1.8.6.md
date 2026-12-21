@@ -1,4 +1,4 @@
-# Luca 1.8.4 (inclui 1.8.0 a 1.8.3) — agenda financeira, alertas e revisão completa
+# Luca 1.8.6 (inclui 1.8.0 a 1.8.5) — agenda financeira, alertas e revisão completa
 
 Não há migração de banco. Tudo o que é novo é calculado a partir dos dados que você já tem.
 
@@ -20,7 +20,7 @@ Não há migração de banco. Tudo o que é novo é calculado a partir dos dados
 
 1. Feche o Luca e o serviço do Telegram, se estiverem abertos.
 2. Faça uma cópia de segurança da pasta `data/` e do arquivo `.env`.
-3. Extraia o ZIP 1.8.4 em uma pasta nova.
+3. Extraia o ZIP 1.8.6 em uma pasta nova.
 4. Copie a pasta `data/` e o `.env` da instalação anterior para a nova pasta.
 5. Não copie `.venv`, `__pycache__` ou `.pytest_cache`.
 6. Execute `iniciar.bat`.
@@ -51,3 +51,13 @@ Em **Minhas contas → Cartões de crédito**, o primeiro card agora diz se a fa
 ## Novidades da 1.8.4
 
 No resultado de **Comparar CSV**, compras que o banco cobrou nesta fatura, mas que estão no Luca com data da fatura anterior, têm o botão **"Mudar para dd/mm"**. Lançamentos que existem só no Luca têm o botão **"Excluir"**. A comparação é refeita automaticamente após cada correção.
+
+## Novidades da 1.8.5
+
+Em **Comparar CSV**, o quadro **Sugestões de agrupamento** mostra lançamentos seus que parecem ser a soma de várias compras do banco (por exemplo, tudo o que você consumiu num rolê). Desmarque o que não fez parte e clique em **Confirmar**. Para agrupar sem sugestão, marque "agrupar" nas linhas "Só no Nubank" e escolha o lançamento no quadro **Agrupar compras do banco em um lançamento seu**. O Luca lembra dos agrupamentos nas próximas comparações. A tabela nova é criada sozinha na primeira execução.
+
+No **Ver fatura**, os botões **‹ Anterior** e **Próxima ›** ao lado do mês trocam de fatura com um clique.
+
+## Novidades da 1.8.6
+
+Em **Minhas contas → Editar → Preferências**, escolha a **forma de pagamento padrão desta conta**. Ao selecionar a conta em um lançamento ou recorrência novos, essa forma é preenchida sozinha. O Telegram também passa a usá-la quando a mensagem não diz como foi pago.

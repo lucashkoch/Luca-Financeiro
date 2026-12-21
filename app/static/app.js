@@ -113,6 +113,20 @@ function escapeHtml(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;',
 function iconFor(type){return ({checking:'▤',savings:'◈',wallet:'◉',investment:'↗',credit_card:'▣',other:'▧'})[type]||'▤';}
 function colorAmount(kind,value){return `<span class="${kind==='income'?'amount-pos':'amount-neg'}">${kind==='income'?'+':'−'} ${money(value)}</span>`;}
 
+function fillAccountDefaultMethod(item){
+  const select=$('#account-default-method');if(!select)return;
+  const general=paymentMethods.find(m=>String(m.id)===String(defaultPaymentMethodId))||paymentMethods.find(m=>m.is_default);
+  const card=item?.account_type==='credit_card';
+  select.innerHTML=`<option value="">Usar o padrão geral${general?` (${escapeHtml(general.name)})`:''}</option>`+paymentMethods.filter(m=>m.active&&(!card||m.code==='credit')).map(m=>`<option value="${m.id}">${escapeHtml(m.name)}</option>`).join('');
+  select.value=item?.default_payment_method_id&&[...select.options].some(o=>o.value===String(item.default_payment_method_id))?String(item.default_payment_method_id):'';
+}
+// Payment method suggested for an account: its own default, else the profile default.
+function methodForAccount(accountId){
+  const account=accounts.find(a=>String(a.id)===String(accountId))||allAccountsCache.find(a=>String(a.id)===String(accountId));
+  const own=account?.default_payment_method_id;
+  if(own&&paymentMethods.some(m=>m.id===own&&m.active))return own;
+  return defaultPaymentMethodId||paymentMethods.find(m=>m.is_default&&m.active)?.id||paymentMethodIdForCode('debit');
+}
 function setAccountFormMode(item){
   const f=$('#account-form'),editing=!!item,card=item?.account_type==='credit_card';
   f.reset();f.editing_id.value=editing?String(item.id):'';
@@ -122,7 +136,7 @@ function setAccountFormMode(item){
   const type=$('#account-type');type.value=editing?item.account_type:'checking';type.disabled=card;$('#account-type-hint').classList.toggle('hidden',!card);
   $('#account-balance-label').textContent=card?'Dívida inicial do cartão (R$)':'Saldo inicial da conta (R$)';
   $('#account-balance-hint').textContent=card?'Dívida que o cartão já tinha antes de você usar o Luca.':'Quanto havia na conta quando você começou a usar o Luca. O saldo atual soma os lançamentos a partir dele.';
-  $('#account-is-default').disabled=card;$('#account-is-default').dataset.original=editing&&item.is_default?'1':'0';
+  fillAccountDefaultMethod(item);$('#account-is-default').disabled=card;$('#account-is-default').dataset.original=editing&&item.is_default?'1':'0';
   $('#account-type-hint').textContent=card?'O tipo de um cartão antigo não pode ser alterado.':'';
   if(editing){f.name.value=item.name;f.initial_balance.value=item.initial_balance;f.closing_day.value=item.closing_day||'';f.due_day.value=item.due_day||'';$('#account-is-default').checked=!!item.is_default;}
 }
@@ -162,7 +176,7 @@ function fillCategorySelect(sel){if(!sel)return;const old=sel.value,names=catego
 function fillCategoryFilter(){const sel=$('#tx-category-filter');if(!sel)return;const old=sel.value;const names=categories.length?categories.map(c=>c.name):fallbackCategories;sel.innerHTML='<option value="">Todas as categorias</option>'+names.map(name=>`<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join('');if(names.includes(old))sel.value=old;}
 function applyNewEntryDefaults(){
   const preferredAccount=defaultAccountId||accounts.find(a=>a.is_default&&a.active&&a.account_type!=='credit_card')?.id||null;
-  const preferredMethod=defaultPaymentMethodId||paymentMethods.find(m=>m.is_default&&m.active)?.id||paymentMethodIdForCode('debit');
+  const preferredMethod=methodForAccount(preferredAccount);
   for(const selector of ['#tx-form-account','#recurring-account']){const select=$(selector);if(select&&preferredAccount&&[...select.options].some(o=>o.value===String(preferredAccount)))select.value=String(preferredAccount);}
   for(const selector of ['#tx-form-method','#recurring-method']){const select=$(selector);if(select&&preferredMethod&&[...select.options].some(o=>o.value===String(preferredMethod)))select.value=String(preferredMethod);}
 }
@@ -340,7 +354,7 @@ async function renderAccounts(){
   overdueNote.textContent=previousOpen>0?`Há ${money(previousOpen)} de faturas anteriores ainda não quitadas. Esse valor está incluído no total comprometido, mas separado da fatura atual.`:'';
   const futureHost=$('#credit-future-periods');
   futureHost.innerHTML=futurePeriods.length?`<div class="credit-period-table-wrap"><table class="credit-period-table"><thead><tr><th>FECHAMENTO</th><th>VENCIMENTO</th><th>LANÇAMENTOS</th><th>VALOR</th></tr></thead><tbody>${futurePeriods.map(period=>`<tr><td>${fmtDate(period.closing_date)}</td><td>${period.due_date?fmtDate(period.due_date):'Não configurado'}</td><td>${period.items_count} (${period.installments_count} parcela(s) · ${period.recurrences_count||0} previsão(ões))</td><td><strong>${money(period.total)}</strong></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty-state credit-empty">Nenhuma compra, parcela ou recorrência prevista para faturas futuras.</div>';
-  $('#accounts-grid').innerHTML=rows.map(a=>`<article class="account-card"><div class="account-card-top"><div class="account-badge">${iconFor(a.account_type)}</div><div class="account-card-tools">${a.is_default?'<span class="tag">PADRÃO</span>':''}<button class="icon-button" data-archive-account="${a.id}" title="Arquivar conta" aria-label="Arquivar conta ${escapeHtml(a.name)}">🗄</button></div></div><h3>${escapeHtml(a.name)}</h3><p>${accountTypes[a.account_type]}</p><div class="balance-label">SALDO ATUAL</div><div class="balance">${money(a.balance)}</div>${a.closing_day?`<div class="muted-small">Fatura fecha dia ${a.closing_day} · vence dia ${a.due_day||'não configurado'}</div>`:''}<div class="account-card-footer"><span>Saldo inicial da conta: ${money(a.initial_balance)}</span><div><button data-edit-card-settings="${a.id}">Editar</button><button data-view-account-transactions="${a.id}">Lançamentos</button>${a.closing_day?`<button data-open-statement="${a.id}">Ver fatura</button>`:''}</div></div></article>`).join('')||'<div class="empty-state">Nenhuma conta cadastrada.</div>';
+  $('#accounts-grid').innerHTML=rows.map(a=>`<article class="account-card"><div class="account-card-top"><div class="account-badge">${iconFor(a.account_type)}</div><div class="account-card-tools">${a.is_default?'<span class="tag">PADRÃO</span>':''}<button class="icon-button" data-archive-account="${a.id}" title="Arquivar conta" aria-label="Arquivar conta ${escapeHtml(a.name)}">🗄</button></div></div><h3>${escapeHtml(a.name)}</h3><p>${accountTypes[a.account_type]}${a.default_payment_method_id&&paymentMethods.find(m=>m.id===a.default_payment_method_id)?` · paga com ${escapeHtml(paymentMethods.find(m=>m.id===a.default_payment_method_id).name)}`:''}</p><div class="balance-label">SALDO ATUAL</div><div class="balance">${money(a.balance)}</div>${a.closing_day?`<div class="muted-small">Fatura fecha dia ${a.closing_day} · vence dia ${a.due_day||'não configurado'}</div>`:''}<div class="account-card-footer"><span>Saldo inicial da conta: ${money(a.initial_balance)}</span><div><button data-edit-card-settings="${a.id}">Editar</button><button data-view-account-transactions="${a.id}">Lançamentos</button>${a.closing_day?`<button data-open-statement="${a.id}">Ver fatura</button>`:''}</div></div></article>`).join('')||'<div class="empty-state">Nenhuma conta cadastrada.</div>';
   const archivePanel=$('#archived-accounts-panel');
   archivePanel.classList.toggle('hidden',archived.length===0);
   $('#archived-account-count').textContent=String(archived.length);
@@ -357,19 +371,26 @@ async function renderInvestments(){
 }
 
 async function loadStatement(){const cardId=$('#statement-modal').dataset.cardId,period=$('#statement-month').value||monthNow();if(!cardId)return;try{const s=await api(`/cards/${cardId}/statement?year=${period.slice(0,4)}&month=${Number(period.slice(5,7))}`);$('#statement-subtitle').textContent=`Período ${fmtDate(s.period_start)} a ${fmtDate(s.period_end)} · Vencimento ${s.due_date?fmtDate(s.due_date):'não informado'}`;$('#statement-total').innerHTML=(Number(s.forecast_count||0)>0?`Total previsto da fatura: ${money(s.total)}<small class="statement-total-detail">Lançado ${money(s.actual_total||'0.00')} + ${s.forecast_count} recorrência(s) prevista(s) ${money(s.recurring_forecast_total||'0.00')}</small>`:`Total da fatura: ${money(s.total)}`);$('#statement-items').innerHTML=s.items.map(t=>`<tr><td><strong>${escapeHtml(t.description)}</strong> ${t.is_forecast?'<span class="tag forecast-tag">PREVISTO</span>':''}<div class="muted-small">${escapeHtml(t.category)}${t.is_forecast?' · Recorrência ainda não lançada':''}</div></td><td>${fmtDate(t.occurred_at)}</td><td>${t.kind==='income'?'+ ':''}${money(t.amount)}</td></tr>`).join('')||'<tr><td colspan="3" class="empty-state">Nenhuma compra ou recorrência neste ciclo.</td></tr>';}catch(e){showNotice(e.message,'error');}}
+let lastReconciliation=null;
 function renderReconciliationResult(result){
+  lastReconciliation=result;
   const host=$('#statement-reconciliation-result');
   const labels={matched:'Confere',matched_group:'Confere pela soma',matched_forecast:'Recorrência já cobrada',only_nubank:'Só no Nubank'};
   const review=item=>item.confidence==='medium'||item.confidence==='low';
-  const bankRows=result.bank_items.map(item=>`<tr class="recon-${item.status}"><td><strong>${escapeHtml(item.title)}</strong><div class="muted-small"><span class="recon-status recon-status-${item.status}">${labels[item.status]||item.status}</span>${item.luca_title?` · Luca: ${escapeHtml(item.luca_title)}${item.luca_date?` (${fmtDate(item.luca_date)})`:''}`:''}${review(item)?' <span class="tag recon-review">Confira</span>':''}</div>${(item.notes||[]).map(n=>`<div class="recon-note">${escapeHtml(n)}</div>`).join('')}</td><td>${fmtDate(item.date)}</td><td>${item.kind==='income'?'+ ':''}${money(item.amount)}</td><td>${item.status==='only_nubank'?`<button class="text-button" data-recon-add data-title="${escapeHtml(item.title)}" data-date="${item.date}" data-amount="${item.amount}" data-kind="${item.kind}">Cadastrar</button>`:''}${item.move_luca_id?`<button class="text-button" data-recon-move="${item.move_luca_id}" data-date="${item.suggested_date}" data-title="${escapeHtml(item.luca_title||'')}">Mudar para ${fmtDate(item.suggested_date).slice(0,5)}</button>`:''}</td></tr>`).join('');
+  const bankRows=result.bank_items.map(item=>`<tr class="recon-${item.status}"><td><strong>${escapeHtml(item.title)}</strong><div class="muted-small"><span class="recon-status recon-status-${item.status}">${labels[item.status]||item.status}</span>${item.suggested_for?` · sugerido para “${escapeHtml(item.suggested_for)}”`:''}${item.luca_title?` · Luca: ${escapeHtml(item.luca_title)}${item.luca_date?` (${fmtDate(item.luca_date)})`:''}`:''}${review(item)?' <span class="tag recon-review">Confira</span>':''}</div>${(item.notes||[]).map(n=>`<div class="recon-note">${escapeHtml(n)}</div>`).join('')}</td><td>${fmtDate(item.date)}</td><td>${item.kind==='income'?'+ ':''}${money(item.amount)}</td><td>${item.status==='only_nubank'?`<label class="recon-pick"><input type="checkbox" data-recon-pick value="${escapeHtml(item.bank_key)}" data-amount="${item.amount}"> agrupar</label> `:''}${item.linked?`<button class="text-button" data-recon-unlink="${item.luca_id}">Desfazer agrupamento</button>`:''}${item.status==='only_nubank'?`<button class="text-button" data-recon-add data-title="${escapeHtml(item.title)}" data-date="${item.date}" data-amount="${item.amount}" data-kind="${item.kind}">Cadastrar</button>`:''}${item.move_luca_id?`<button class="text-button" data-recon-move="${item.move_luca_id}" data-date="${item.suggested_date}" data-title="${escapeHtml(item.luca_title||'')}">Mudar para ${fmtDate(item.suggested_date).slice(0,5)}</button>`:''}</td></tr>`).join('');
   const lucaRows=result.luca_only.map(item=>`<tr><td><strong>${escapeHtml(item.title)}</strong><div class="muted-small">Não encontrado no CSV</div></td><td>${fmtDate(item.date)}</td><td>${item.kind==='income'?'+ ':''}${money(item.amount)}</td><td><button class="text-button" data-edit-tx="${item.id}">Conferir</button> <button class="text-button danger-text" data-recon-delete="${item.id}" data-title="${escapeHtml(item.title)}" data-amount="${item.amount}">Excluir</button></td></tr>`).join('');
   const unexplained=Number(result.unexplained_difference||0);
   const explanation=(result.explanation||[]).map(e=>`<li><span>${escapeHtml(e.label)}</span><strong>${Number(e.amount)>0?'+ ':Number(e.amount)<0?'− ':''}${money(Math.abs(Number(e.amount)))}</strong></li>`).join('');
   const pending=(result.pending_forecasts||[]).map(f=>`<li><span>${escapeHtml(f.title)} · ${fmtDate(f.date)}</span><strong>${money(f.amount)}</strong></li>`).join('');
   const c=result.counts;
+  const lucaExpenses=result.luca_only.filter(i=>i.kind==='expense');
+  const suggestions=(result.suggestions||[]).map((sg,index)=>`<div class="recon-suggestion" data-suggestion="${index}"><div><strong>“${escapeHtml(sg.luca_title)}” · ${money(sg.luca_amount)} (${fmtDate(sg.luca_date)})</strong>${sg.exact?' <span class="tag">soma exata</span>':' <span class="tag recon-review">aproximado</span>'}<div class="muted-small">Parece a soma de ${sg.lines.length} compras do banco: ${money(sg.bank_sum)}${Math.abs(Number(sg.difference))>=0.005?` · diferença de ${money(Math.abs(Number(sg.difference)))} (${Number(sg.difference)>0?'a mais no Luca — parte paga fora do cartão?':'a mais no banco'})`:''}</div><ul>${sg.lines.map((l,li)=>`<li><label class="recon-pick"><input type="checkbox" data-sg-line="${index}" value="${escapeHtml(sg.bank_keys[li])}" data-amount="${l.amount}" checked> ${fmtDate(l.date).slice(0,5)} · ${escapeHtml(l.title)}</label><strong>${money(l.amount)}</strong></li>`).join('')}</ul><div class="muted-small recon-sg-total" data-sg-total="${index}">Desmarque o que não fez parte de “${escapeHtml(sg.luca_title)}”.</div></div><div class="recon-suggestion-actions"><button class="btn btn-primary btn-small" data-recon-accept="${index}">Confirmar</button><button class="btn btn-light btn-small" data-recon-dismiss="${index}">Ignorar</button></div></div>`).join('');
+  const groupPanel=(c.only_nubank&&lucaExpenses.length)?`<div class="recon-group-panel"><h4>Agrupar compras do banco em um lançamento seu</h4><p class="muted-small">Marque “agrupar” nas linhas “Só no Nubank” da tabela abaixo e escolha o lançamento do Luca que representa essas compras (por exemplo, tudo o que você consumiu num rolê). O Luca lembra desse agrupamento nas próximas comparações.</p><div class="recon-group-row"><select id="recon-group-target">${lucaExpenses.map(i=>`<option value="${i.id}" data-amount="${i.amount}">${escapeHtml(i.title)} · ${money(i.amount)} · ${fmtDate(i.date).slice(0,5)}</option>`).join('')}</select><span id="recon-group-sum" class="muted-small">Nenhuma linha marcada</span><button class="btn btn-primary btn-small" id="recon-group-save" type="button" disabled>Agrupar</button></div></div>`:'';
   host.innerHTML=`<div class="reconcile-summary"><div><span>Nubank (CSV)</span><strong>${money(result.bank_total)}</strong></div><div><span>Luca (Ver fatura)</span><strong>${money(result.luca_total)}</strong><small class="muted-small">lançado ${money(result.luca_launched_total)} + previsto ${money(result.luca_forecast_total)}</small></div><div><span>Diferença</span><strong>${money(result.difference)}</strong></div></div>
   <div class="recon-explain"><h4>${Math.abs(Number(result.difference))<0.005?'Os totais são iguais':`Por que o Nubank está ${money(Math.abs(Number(result.difference)))} ${Number(result.difference)>0?'acima':'abaixo'} do Luca`}</h4>${explanation?'<p class="muted-small recon-legend">+ deixa o Nubank maior · − deixa o Luca maior</p>':''}${explanation?`<ul>${explanation}</ul>`:'<p class="muted-small">Os dois totais são iguais.</p>'}<p class="recon-unexplained ${Math.abs(unexplained)<0.005?'ok':'warn'}">${Math.abs(unexplained)<0.005?'✓ Diferença totalmente explicada':'⚠ Diferença sem explicação: '+money(unexplained)}</p></div>
   <p class="muted-small">${c.matched} confere(m) · ${c.matched_group} pela soma · ${c.matched_forecast} recorrência(s) já cobrada(s) · ${c.only_nubank} só no Nubank · ${c.only_luca} só no Luca${c.to_review?` · ${c.to_review} para conferir`:''}. Linhas ignoradas (pagamentos e linhas inválidas): ${c.ignored_rows}${c.outside_period?` · fora deste ciclo: ${c.outside_period}`:''}.</p>
+  ${suggestions?`<h4>Sugestões de agrupamento</h4><p class="muted-small">Lançamentos seus que parecem ser a soma de várias compras do banco do mesmo dia ou da madrugada seguinte. Confirme para o Luca lembrar.</p>${suggestions}`:''}
+  ${groupPanel}
   <h4>Transações do CSV</h4><div class="table-wrap"><table><thead><tr><th>NUBANK / SITUAÇÃO</th><th>DATA</th><th>VALOR</th><th>AÇÃO</th></tr></thead><tbody>${bankRows||'<tr><td colspan="4">Nenhuma transação do banco neste ciclo.</td></tr>'}</tbody></table></div>
   <h4>Lançamentos do Luca sem correspondência</h4><div class="table-wrap"><table><thead><tr><th>LANÇAMENTO</th><th>DATA</th><th>VALOR</th><th>AÇÃO</th></tr></thead><tbody>${lucaRows||'<tr><td colspan="4">Todos os lançamentos do Luca foram encontrados no CSV.</td></tr>'}</tbody></table></div>
   ${pending?`<h4>Previstos ainda não cobrados pelo banco</h4><ul class="recon-pending">${pending}</ul><p class="muted-small">Recorrências que vencem até o fim deste ciclo. Não são divergências: o banco ainda não cobrou.</p>`:''}`;
@@ -377,6 +398,18 @@ function renderReconciliationResult(result){
 // One-click fixes from the comparison: move a Luca entry to the statement the bank used, or delete it.
 $('#statement-reconciliation-result').addEventListener('click',async e=>{
   const move=e.target.closest('[data-recon-move]'),del=e.target.closest('[data-recon-delete]');
+  const accept=e.target.closest('[data-recon-accept]'),dismiss=e.target.closest('[data-recon-dismiss]'),unlink=e.target.closest('[data-recon-unlink]'),save=e.target.closest('#recon-group-save');
+  const cardId=$('#statement-modal').dataset.cardId,rerun=()=>$('#statement-reconciliation-form').requestSubmit();
+  if(dismiss){dismiss.closest('.recon-suggestion')?.classList.add('hidden');return;}
+  if(accept||unlink||save){
+    try{
+      if(accept){const index=accept.dataset.reconAccept,sg=lastReconciliation.suggestions[Number(index)];const keys=$$(`[data-sg-line="${index}"]:checked`).map(el=>el.value);if(!keys.length){showNotice('Marque pelo menos uma compra do banco.','error');return;}const r=await api(`/cards/${cardId}/reconciliation/links`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({transaction_id:sg.luca_id,bank_keys:keys})});showNotice(r.message);}
+      else if(unlink){const r=await api(`/cards/${cardId}/reconciliation/links/${unlink.dataset.reconUnlink}`,{method:'DELETE'});showNotice(r.message);}
+      else{const keys=$$('[data-recon-pick]:checked').map(el=>el.value);const target=$('#recon-group-target');if(!keys.length||!target)return;const r=await api(`/cards/${cardId}/reconciliation/links`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({transaction_id:Number(target.value),bank_keys:keys})});showNotice(r.message);}
+      rerun();
+    }catch(err){showNotice(err.message,'error');}
+    return;
+  }
   if(!move&&!del)return;
   try{
     if(move){
@@ -392,6 +425,15 @@ $('#statement-reconciliation-result').addEventListener('click',async e=>{
     $('#statement-reconciliation-form').requestSubmit();
     refreshAll().catch(()=>{});
   }catch(err){showNotice(err.message,'error');}
+});
+$('#statement-reconciliation-result').addEventListener('change',e=>{
+  if(e.target.matches('[data-sg-line]')){const index=e.target.dataset.sgLine,sg=lastReconciliation.suggestions[Number(index)],sum=$$(`[data-sg-line="${index}"]:checked`).reduce((t,el)=>t+Number(el.dataset.amount||0),0),gap=Number(sg.luca_amount)-sum;$(`[data-sg-total="${index}"]`).textContent=`Marcadas: ${money(sum)}${Math.abs(gap)>=0.005?` · diferença de ${money(Math.abs(gap))} ${gap>0?'a mais no Luca':'a mais no banco'}`:' · soma exata'}`;return;}
+  if(!e.target.matches('[data-recon-pick],#recon-group-target'))return;
+  const picked=$$('[data-recon-pick]:checked'),sum=picked.reduce((total,el)=>total+Number(el.dataset.amount||0),0);
+  const target=$('#recon-group-target'),label=$('#recon-group-sum'),button=$('#recon-group-save');if(!label||!button)return;
+  const targetAmount=Number(target?.selectedOptions[0]?.dataset.amount||0),gap=targetAmount-sum;
+  label.textContent=picked.length?`${picked.length} linha(s) marcada(s): ${money(sum)}${Math.abs(gap)>=0.005?` · diferença de ${money(Math.abs(gap))} ${gap>0?'a mais no Luca':'a mais no banco'}`:' · soma exata'}`:'Nenhuma linha marcada';
+  button.disabled=!picked.length;
 });
 $('#statement-reconciliation-form').addEventListener('submit',async e=>{
   e.preventDefault();const form=e.currentTarget,file=form.elements.file.files[0],cardId=$('#statement-modal').dataset.cardId,period=$('#statement-month').value||monthNow();
@@ -600,7 +642,7 @@ $('#dash-month').addEventListener('change',renderDashboard);$('#tx-filter').addE
 
 
 
-$('#account-form').addEventListener('submit',async e=>{e.preventDefault();const f=e.currentTarget,d=formObject(f),editingId=d.editing_id;['closing_day','due_day'].forEach(k=>d[k]=d[k]?Number(d[k]):null);try{if(editingId){await api(`/accounts/${editingId}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({name:d.name,...(d.account_type?{account_type:d.account_type}:{}),initial_balance:String(d.initial_balance||'0').replace(',','.'),closing_day:d.closing_day,due_day:d.due_day},(f.is_default.checked&&!f.is_default.disabled&&$('#account-is-default').dataset.original!=='1')||(!f.is_default.checked&&$('#account-is-default').dataset.original==='1')?{is_default:f.is_default.checked}:{}))});showNotice('Conta atualizada.');}else{['initial_balance','credit_limit'].forEach(k=>d[k]=d[k]||'0');d.is_default=f.is_default.checked;delete d.editing_id;await api('/accounts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});showNotice(d.account_type==='investment'?'Investimento cadastrado.':d.account_type==='savings'?'Economia cadastrada.':'Conta cadastrada com sucesso.');}setAccountFormMode(null);closeModal(f);await refreshAll();}catch(err){showNotice(err.message,'error');}});
+$('#account-form').addEventListener('submit',async e=>{e.preventDefault();const f=e.currentTarget,d=formObject(f),editingId=d.editing_id;['closing_day','due_day'].forEach(k=>d[k]=d[k]?Number(d[k]):null);try{if(editingId){await api(`/accounts/${editingId}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({name:d.name,...(d.account_type?{account_type:d.account_type}:{}),initial_balance:String(d.initial_balance||'0').replace(',','.'),closing_day:d.closing_day,due_day:d.due_day,default_payment_method_id:d.default_payment_method_id?Number(d.default_payment_method_id):null},(f.is_default.checked&&!f.is_default.disabled&&$('#account-is-default').dataset.original!=='1')||(!f.is_default.checked&&$('#account-is-default').dataset.original==='1')?{is_default:f.is_default.checked}:{}))});showNotice('Conta atualizada.');}else{['initial_balance','credit_limit'].forEach(k=>d[k]=d[k]||'0');d.default_payment_method_id=d.default_payment_method_id?Number(d.default_payment_method_id):null;d.is_default=f.is_default.checked;delete d.editing_id;await api('/accounts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});showNotice(d.account_type==='investment'?'Investimento cadastrado.':d.account_type==='savings'?'Economia cadastrada.':'Conta cadastrada com sucesso.');}setAccountFormMode(null);closeModal(f);await refreshAll();}catch(err){showNotice(err.message,'error');}});
 $('#transaction-form').addEventListener('submit',async e=>{
   e.preventDefault();const f=e.currentTarget,d=formObject(f),editing=!!d.editing_id;
   d.account_id=Number(d.account_id);d.payment_method_id=Number(d.payment_method_id);
@@ -621,7 +663,7 @@ $('#transaction-form').addEventListener('submit',async e=>{
     }
     f.reset();f.dataset.editGroup='false';$('#tx-form-date').value=isoDateToBR(todayISO());
     $('#tx-form-account').value=defaultAccountId?String(defaultAccountId):'';
-    $('#tx-form-method').value=defaultPaymentMethodId?String(defaultPaymentMethodId):String(paymentMethodIdForCode('debit')||'');
+    $('#tx-form-method').value=String(methodForAccount($('#tx-form-account').value)||'');
     $('#transaction-modal h2').textContent='Novo lançamento';$('#tx-edit-group-help').classList.add('hidden');$('#tx-duplicate-help')?.classList.add('hidden');
     closeModal(f);if(r.budget_alert)showNotice(`${r.message||'Lançamento registrado.'} ⚠️ ${r.budget_alert}`,'error');else showNotice(r.message||'Lançamento atualizado.');await refreshAll();updateInstallmentAmountHelp();
   }catch(err){showNotice(err.message,'error');}
@@ -717,6 +759,10 @@ $('#friend-settlement-date').value=isoDateToBR(todayISO());
   const toggleRecurring=e.target.closest('[data-toggle-recurring]');if(toggleRecurring){const active=toggleRecurring.dataset.active==='true';const nextDue=toggleRecurring.dataset.nextDue||'';if(!active&&nextDue&&nextDue<todayISO()&&!confirm(`A próxima ocorrência está vencida desde ${fmtDate(nextDue)}. Ao reativar, o Luca poderá recuperar as ocorrências atrasadas e gerar mais de um lançamento. Deseja continuar?`))return;try{await api(`/recurring/${toggleRecurring.dataset.toggleRecurring}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({active:!active})});await renderRecurring();showNotice(active?'Recorrência pausada. Ela não gerará novos lançamentos.':'Recorrência reativada.');}catch(err){showNotice(err.message,'error');}}
   const selectFriend=e.target.closest('[data-select-friend]');if(selectFriend){$('#friend-person-filter').value=selectFriend.dataset.selectFriend;await renderFriends();$('#friend-person-report').scrollIntoView({behavior:'smooth',block:'nearest'});}
  });
+// Previous / next statement: shift the closing month and reuse the month field's change handler.
+function shiftStatementMonth(delta){const input=$('#statement-month'),[y,m]=(input.value||monthNow()).split('-').map(Number),d=new Date(y,m-1+delta,1);input.value=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;input.dispatchEvent(new Event('change'));}
+$('#statement-prev').addEventListener('click',()=>shiftStatementMonth(-1));
+$('#statement-next').addEventListener('click',()=>shiftStatementMonth(1));
 $('#statement-month').addEventListener('change',()=>{$('#statement-reconciliation-result').innerHTML='';$('#statement-reconciliation-form').reset();loadStatement();});
 $('#generate-recurring').addEventListener('click',async()=>{if(!confirm('Gerar todos os lançamentos recorrentes vencidos até hoje?'))return;try{const r=await api('/recurring/generate',{method:'POST'});showNotice(`${r.generated} lançamento(s) gerado(s).`);await renderRecurring();await refreshAll();}catch(e){showNotice(e.message,'error');}});
 
@@ -750,6 +796,11 @@ $('#users-list').addEventListener('click',async e=>{const b=e.target.closest('[d
 $('#copy-budgets').addEventListener('click',async()=>{const period=$('#budget-month').value||monthNow();try{const r=await api('/budgets/copy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({year:Number(period.slice(0,4)),month:Number(period.slice(5,7))})});await renderBudgets();showNotice(r.message,r.copied?'success':'error');}catch(err){showNotice(err.message,'error');}});
 $('#agenda-toggle').addEventListener('click',()=>{agendaExpanded=!agendaExpanded;renderAgendaList();});
 ['#tx-form-kind','#tx-form-method'].forEach(sel=>$(sel).addEventListener('change',updateCreditIncomeHelp));
+// Choosing an account in a new entry switches to that account's payment method.
+[['#tx-form-account','#tx-form-method','#transaction-form'],['#recurring-account','#recurring-method','#recurring-form']].forEach(([accountSel,methodSel,formSel])=>$(accountSel)?.addEventListener('change',()=>{
+  const form=$(formSel),method=$(methodSel);if(!form||!method||form.elements.editing_id?.value)return;
+  const id=methodForAccount($(accountSel).value);if(id&&[...method.options].some(o=>o.value===String(id))){method.value=String(id);method.dispatchEvent(new Event('change'));}
+}));
 $('#logout-button').addEventListener('click',async()=>{try{await fetch('/auth/logout',{method:'POST'});}finally{location.replace('/');}});
 document.addEventListener('click',async e=>{const archive=e.target.closest('[data-archive-payment-method]');if(archive&&confirm('Arquivar esta forma de pagamento? O histórico será preservado.')){try{await api(`/payment-methods/${archive.dataset.archivePaymentMethod}`,{method:'DELETE'});paymentMethods=await api('/payment-methods');if(!paymentMethods.some(m=>String(m.id)===String(defaultPaymentMethodId)&&m.active)){defaultPaymentMethodId=null;}fillPaymentMethodSelect($('#tx-form-method'));fillPaymentMethodSelect($('#recurring-method'));fillPaymentMethodSelect($('#default-payment-method'));fillPaymentMethodFilter();await renderSettings();showNotice('Forma de pagamento arquivada.');}catch(err){showNotice(err.message,'error');}}});
 
