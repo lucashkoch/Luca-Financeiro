@@ -45,7 +45,7 @@ from .category_learning import explicit_category_requested, save_category_prefer
 from .finance import account_to_dict, calculate_account_balance, as_iso, credit_debt_breakdown, credit_statement_overview, format_brl, money, month_add, next_recurring_date, recurring_occurrences_between, _has_matching_recurring_transaction, to_cents, transaction_to_dict
 from .telegram_bot import TelegramBot
 
-APP_VERSION = "1.8.5"
+APP_VERSION = "1.8.6"
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 # On a Linux server the system clock is usually UTC. Setting TZ in .env (for
 # example TZ=America/Sao_Paulo) keeps "today", due dates and recurrences aligned
@@ -339,10 +339,11 @@ class AccountCreate(BaseModel):
     closing_day: int | None = Field(default=None, ge=1, le=31)
     due_day: int | None = Field(default=None, ge=1, le=31)
     is_default: bool = False
+    default_payment_method_id: int | None = Field(default=None, gt=0)
 
 
 class AccountUpdate(BaseModel):
-    # Unknown fields are rejected: before 1.8.5 a field such as initial_balance
+    # Unknown fields are rejected: before 1.8.6 a field such as initial_balance
     # was silently ignored while the API answered "updated".
     model_config = ConfigDict(extra="forbid")
 
@@ -355,6 +356,33 @@ class AccountUpdate(BaseModel):
     due_day: int | None = Field(default=None, ge=1, le=31)
     is_default: bool | None = None
     active: bool | None = None
+    # Send null to go back to the profile default.
+    default_payment_method_id: int | None = Field(default=None, gt=0)
+
+
+def _validate_account_payment_method(conn: sqlite3.Connection, method_id: int | None, account_type: str) -> int | None:
+    if method_id is None:
+        return None
+    method = conn.execute("SELECT id,code FROM payment_methods WHERE id=? AND active=1", (method_id,)).fetchone()
+    if not method:
+        raise HTTPException(status_code=422, detail="Forma de pagamento padrão da conta não encontrada ou inativa.")
+    if account_type == "credit_card" and method["code"] != "credit":
+        raise HTTPException(status_code=422, detail="Um cartão antigo só aceita a forma Crédito.")
+    return int(method["id"])
+
+
+def default_payment_method_for(conn: sqlite3.Connection, account_id: int | None):
+    """Account default first, then the profile default (both only when active)."""
+    if account_id:
+        row = conn.execute(
+            """SELECT pm.id,pm.name,pm.code FROM accounts a JOIN payment_methods pm ON pm.id=a.default_payment_method_id
+               WHERE a.id=? AND pm.active=1""", (int(account_id),)).fetchone()
+        if row:
+            return row
+    setting = conn.execute("SELECT value FROM settings WHERE key='default_payment_method_id'").fetchone()
+    if setting and str(setting["value"]).isdigit():
+        return conn.execute("SELECT id,name,code FROM payment_methods WHERE id=? AND active=1", (int(setting["value"]),)).fetchone()
+    return None
 
 
 class TransactionCreate(BaseModel):
@@ -589,10 +617,7 @@ def apply_default_payment_method(conn: sqlite3.Connection, parsed: dict[str, Any
     # explicitly says how it arrived (for example, "recebi por Pix").
     if parsed.get("kind") != "expense" or parsed.get("payment_method") not in (None, "other"):
         return parsed
-    setting = conn.execute("SELECT value FROM settings WHERE key='default_payment_method_id'").fetchone()
-    if not setting or not str(setting["value"]).isdigit():
-        return parsed
-    method = conn.execute("SELECT id,name,code FROM payment_methods WHERE id=? AND active=1", (int(setting["value"]),)).fetchone()
+    method = default_payment_method_for(conn, parsed.get("account_id"))
     if method:
         parsed["payment_method"] = method["code"]
         parsed["payment_method_id"] = method["id"]
@@ -1107,9 +1132,10 @@ def create_account(payload: AccountCreate):
             raise HTTPException(status_code=422, detail="Cartões de crédito não podem ser a conta padrão de novos lançamentos.")
         try:
             cursor = conn.execute(
-                """INSERT INTO accounts(name,account_type,initial_balance_cents,credit_limit_cents,closing_day,due_day)
-                   VALUES(?,?,?,?,?,?)""",
-                (payload.name.strip(), payload.account_type, initial, limit, payload.closing_day, payload.due_day),
+                """INSERT INTO accounts(name,account_type,initial_balance_cents,credit_limit_cents,closing_day,due_day,default_payment_method_id)
+                   VALUES(?,?,?,?,?,?,?)""",
+                (payload.name.strip(), payload.account_type, initial, limit, payload.closing_day, payload.due_day,
+                 _validate_account_payment_method(conn, payload.default_payment_method_id, payload.account_type)),
             )
         except sqlite3.IntegrityError as exc:
             raise HTTPException(status_code=409, detail="Já existe uma conta com esse nome.") from exc
@@ -1144,6 +1170,9 @@ def update_account(account_id: int, payload: AccountUpdate):
         if "active" in data and not data["active"] and account["is_default"]:
             set_default_account(conn, None)
         is_default = data.pop("is_default", None)
+        if "default_payment_method_id" in data:
+            data["default_payment_method_id"] = _validate_account_payment_method(
+                conn, data["default_payment_method_id"], data.get("account_type") or account["account_type"])
         if data:
             columns = ",".join(f"{key}=?" for key in data)
             try:
@@ -2075,7 +2104,7 @@ def _card_statement_dates(card, year: int, month: int) -> tuple[date, date, date
     previous_close = date(previous_month.year, previous_month.month, min(closing_day, calendar.monthrange(previous_month.year, previous_month.month)[1]))
     # Each purchase belongs to exactly one statement. As in Nubank ("melhor dia de compra"),
     # a purchase made on the closing day already goes to the next statement, so a statement
-    # covers [previous closing day, closing day - 1]. Before 1.8.5 both closing days were
+    # covers [previous closing day, closing day - 1]. Before 1.8.6 both closing days were
     # included and boundary purchases were listed in two statements.
     start_date = previous_close
     period_end = close_date - timedelta(days=1)
@@ -2571,8 +2600,8 @@ def create_recurring(payload: RecurringCreate):
         # An explicitly selected method must win over the account/profile default.
         # Use the configured default only when the API caller omitted both fields.
         if method_id is None and method_code is None:
-            setting = conn.execute("SELECT value FROM settings WHERE key='default_payment_method_id'").fetchone()
-            method_id = int(setting["value"]) if setting and setting["value"].isdigit() else None
+            default = default_payment_method_for(conn, payload.account_id)
+            method_id = int(default["id"]) if default else None
         if method_id is not None:
             pm = conn.execute("SELECT * FROM payment_methods WHERE id=? AND active=1", (method_id,)).fetchone()
             if not pm:
@@ -2794,12 +2823,7 @@ def create_friend_settlement(entry_id: int, payload: FriendSettlementCreate):
                 if not method:
                     raise HTTPException(status_code=422, detail="Forma de pagamento não encontrada ou inativa.")
             else:
-                setting = conn.execute("SELECT value FROM settings WHERE key='default_payment_method_id'").fetchone()
-                method = None
-                if setting and str(setting["value"]).isdigit():
-                    method = conn.execute(
-                        "SELECT id,code FROM payment_methods WHERE id=? AND active=1", (int(setting["value"]),)
-                    ).fetchone()
+                method = default_payment_method_for(conn, int(account_id))
                 if not method or method["code"] == "credit":
                     method = conn.execute(
                         "SELECT id,code FROM payment_methods WHERE active=1 AND code<>'credit' "

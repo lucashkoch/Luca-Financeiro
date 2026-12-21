@@ -406,6 +406,8 @@ def init_db() -> None:
             "closing_day": "INTEGER",
             "due_day": "INTEGER",
             "is_default": "INTEGER NOT NULL DEFAULT 0",
+            # Payment method suggested when this account is chosen (NULL = profile default).
+            "default_payment_method_id": "INTEGER REFERENCES payment_methods(id)",
         })
         _ensure_columns(conn, "transactions", {
             "installment_group_id": "TEXT",

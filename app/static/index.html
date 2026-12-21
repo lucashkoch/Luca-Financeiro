@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#0b1020"><meta name="description" content="Luca: assistente financeiro com perfis privados, contas, limites mensais, metas e valores a pagar ou receber."><title>Luca · Assistente Financeiro</title>
-  <link rel="icon" type="image/png" sizes="512x512" href="/static/luca-mark.png?v=1.8.5"><link rel="manifest" href="/static/manifest.json"><link rel="apple-touch-icon" href="/static/luca-icon-180.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Luca"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="icon" type="image/png" sizes="512x512" href="/static/luca-mark.png?v=1.8.6"><link rel="manifest" href="/static/manifest.json"><link rel="apple-touch-icon" href="/static/luca-icon-180.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Luca"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <script>
     (() => {
       try {
@@ -17,12 +17,12 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/styles.css?v=1.8.5">
+  <link rel="stylesheet" href="/static/styles.css?v=1.8.6">
 </head>
 <body>
 <div class="app-shell">
   <aside class="sidebar">
-    <div class="brand"><img class="brand-mark" src="/static/luca-mark.png?v=1.8.5" alt="Logo Luca"><div><strong>Luca</strong><small>ASSISTENTE FINANCEIRO</small></div></div>
+    <div class="brand"><img class="brand-mark" src="/static/luca-mark.png?v=1.8.6" alt="Logo Luca"><div><strong>Luca</strong><small>ASSISTENTE FINANCEIRO</small></div></div>
     <div class="nav-label">VISÃO GERAL</div>
     <nav id="navigation">
       <button class="nav-item active" data-page="dashboard"><span>◫</span> Visão geral</button>
@@ -40,7 +40,7 @@
       <button class="nav-item" data-page="reports"><span>▥</span> Relatórios</button>
       <button class="nav-item" data-page="settings"><span>⚙</span> Configurações</button>
     </nav>
-    <div class="sidebar-bottom"><div class="local-indicator"><i></i><span>Seus dados ficam no seu perfil privado</span></div><small>LUCA V1.8.5 · PERFIL PRIVADO</small></div>
+    <div class="sidebar-bottom"><div class="local-indicator"><i></i><span>Seus dados ficam no seu perfil privado</span></div><small>LUCA V1.8.6 · PERFIL PRIVADO</small></div>
   </aside>
   <main class="main-area">
     <header class="topbar"><div><div class="eyebrow" id="page-eyebrow">SEU DINHEIRO, SOB SEU CONTROLE</div><h1 id="page-title">Visão geral</h1></div><div class="top-actions"><span class="today-chip" id="today-label"></span><button class="theme-toggle" id="theme-toggle" type="button" aria-label="Ativar tema claro" title="Ativar tema claro" aria-pressed="true"><span class="theme-toggle-icon" aria-hidden="true">☀</span><span class="theme-toggle-label">Tema claro</span></button><span class="user-chip" id="user-chip"></span><button class="btn btn-light btn-logout" id="logout-button" type="button">Sair</button></div></header>
@@ -143,7 +143,7 @@
     </section>
 
     <section class="page" id="page-assistant">
-      <div class="assistant-layout"><div class="assistant-intro"><img class="assistant-avatar" src="/static/luca-mark.png?v=1.8.5" alt="Logo Luca"><div><h2>Converse com o Luca</h2><p>Descreva uma entrada, despesa ou transferência com suas palavras. Eu identifico o tipo e peço confirmação antes de salvar.</p></div></div>
+      <div class="assistant-layout"><div class="assistant-intro"><img class="assistant-avatar" src="/static/luca-mark.png?v=1.8.6" alt="Logo Luca"><div><h2>Converse com o Luca</h2><p>Descreva uma entrada, despesa ou transferência com suas palavras. Eu identifico o tipo e peço confirmação antes de salvar.</p></div></div>
       <div class="chat-panel"><div class="chat-messages" id="chat-messages"><div class="chat-bubble luca"><strong>Luca</strong><p>Oi! Posso registrar entradas, despesas e transferências, consultar seus saldos e acompanhar seus gastos. Exemplos: “Depositei R$ 2.400 na conta da mãe”, “Gastei R$ 45,90 no almoço pela Nubank” ou “Transferi R$ 500 da Nubank para a Caixa”.</p></div></div><form id="assistant-form" class="chat-composer"><button class="icon-button" type="button" id="record-audio" title="Gravar áudio">🎙</button><input id="assistant-input" placeholder="Ex.: Depositei 2.400 na conta da mãe..." autocomplete="off"><button class="btn btn-primary" type="submit">Enviar ↑</button></form><div class="chat-hint">O registro só é salvo depois que você confirmar os dados apresentados.</div></div>
       <div class="assistant-shortcuts"><button class="shortcut" data-prompt="Quanto tenho somando todas as minhas contas?"><b>▤</b><span>Meu saldo total</span></button><button class="shortcut" data-prompt="Quanto gastei neste mês?"><b>↘</b><span>Gastos do mês</span></button><button class="shortcut" data-prompt="Quais são minhas maiores categorias de despesas?"><b>◉</b><span>Maiores gastos</span></button></div></div>
     </section>
@@ -177,6 +177,7 @@
 <label>Dia de fechamento da fatura<input name="closing_day" type="number" min="1" max="31" placeholder="17"></label><label>Dia de vencimento<input name="due_day" type="number" min="1" max="31" placeholder="24"></label>
 </section>
 <section class="form-section span-2"><h3>3 · Preferências</h3>
+<label class="span-2">Forma de pagamento padrão desta conta<select name="default_payment_method_id" id="account-default-method"></select><small class="muted-small">Escolhida automaticamente quando você seleciona esta conta em um lançamento ou recorrência. Você ainda pode trocar na hora.</small></label>
 <label class="check-label span-2"><input name="is_default" id="account-is-default" type="checkbox"> Usar como conta padrão em novos lançamentos</label>
 </section>
 </div><div class="modal-footer"><button type="button" class="btn btn-light close-modal">Cancelar</button><button class="btn btn-primary" type="submit" id="account-submit">Salvar conta</button></div></form></div>
@@ -201,5 +202,5 @@
 
 <div class="modal-backdrop hidden" id="friend-history-modal"><div class="modal"><div class="modal-header"><div><h2 id="friend-history-title">Histórico de pagamentos</h2><p>Pagamentos e recebimentos registrados para este compromisso.</p></div><button type="button" class="close-modal">×</button></div><div id="friend-history-list" class="friend-history-list"></div></div></div>
 
-<script src="/static/app.js?v=1.8.5"></script>
+<script src="/static/app.js?v=1.8.6"></script>
 </body></html>

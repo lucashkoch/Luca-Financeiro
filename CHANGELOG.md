@@ -1,3 +1,12 @@
+## 1.8.6 — forma de pagamento padrão por conta
+
+- Em **Minhas contas → Editar → Preferências**, cada conta pode ter a sua **forma de pagamento padrão** (ex.: Nubank → Crédito, Caixa → Pix). "Usar o padrão geral" mantém a forma definida em Configurações.
+- Ao escolher uma conta em um **lançamento** ou **recorrência** novos, a forma de pagamento muda sozinha para a padrão daquela conta. Dá para trocar na hora; ao editar um lançamento existente nada é alterado.
+- O Telegram e o chat ("gastei 30 no mercado pela Nubank") usam a forma da conta citada quando a mensagem não diz a forma. Recorrências criadas sem forma e acertos com pessoas também seguem a conta (acertos nunca usam Crédito).
+- Se a forma da conta for arquivada, vale de novo o padrão geral. O card da conta mostra "paga com …".
+- Migração automática: nova coluna `accounts.default_payment_method_id`.
+- **276 testes aprovados.**
+
 ## 1.8.5 — agrupar compras do banco em um lançamento seu
 
 Para quem lança, por exemplo, tudo o que consumiu num rolê como um único lançamento:
