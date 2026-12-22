@@ -1,3 +1,15 @@
+## 1.8.7 — importar do CSV o que falta e cancelar parcelas
+
+- **Importar do CSV:** no resultado de "Comparar CSV", selecione as linhas "Só no Nubank" (ou "Selecionar todas que faltam no Luca") e clique em **Cadastrar selecionadas no Luca**. As compras viram lançamentos no crédito da conta:
+  - descrição limpa a partir do nome do banco ("Ifd*45.684.132 Sandra" → "iFood Sandra", "Pg *Evingo" → "Evingo");
+  - categoria pelo seu histórico e, sem histórico, pelo dicionário; estornos e créditos vão para Reembolsos (receita no crédito), IOF para Tarifas e encargos;
+  - "Parcela 1/N" cria o parcelamento inteiro; uma parcela intermediária entra sozinha, como "(2/N)";
+  - importar de novo a mesma linha não duplica.
+- **Compra parcelada cancelada:** o botão de excluir de uma parcela agora abre uma janela com **Cancelar parcelas a partir de [data]**, que mantém as parcelas já cobradas, ou **Excluir a compra inteira**. Antes só dava para apagar todas.
+- **Corrigido:** o botão "Cadastrar" de uma linha do CSV abria o formulário com o valor multiplicado por 100 (R$ 83,35 virava R$ 8.335,00).
+- Dicionário de categorias: "Max" (supermercado) deixa de cair em Assinaturas; 99food, Rappi, Shopee, Amazon, Shein e afins têm categoria.
+- **279 testes aprovados.**
+
 ## 1.8.6 — forma de pagamento padrão por conta
 
 - Em **Minhas contas → Editar → Preferências**, cada conta pode ter a sua **forma de pagamento padrão** (ex.: Nubank → Crédito, Caixa → Pix). "Usar o padrão geral" mantém a forma definida em Configurações.
