@@ -1,4 +1,4 @@
-# Luca 1.8.6 (inclui 1.8.0 a 1.8.5) — agenda financeira, alertas e revisão completa
+# Luca 1.8.7 (inclui 1.8.0 a 1.8.6) — agenda financeira, alertas e revisão completa
 
 Não há migração de banco. Tudo o que é novo é calculado a partir dos dados que você já tem.
 
@@ -20,7 +20,7 @@ Não há migração de banco. Tudo o que é novo é calculado a partir dos dados
 
 1. Feche o Luca e o serviço do Telegram, se estiverem abertos.
 2. Faça uma cópia de segurança da pasta `data/` e do arquivo `.env`.
-3. Extraia o ZIP 1.8.6 em uma pasta nova.
+3. Extraia o ZIP 1.8.7 em uma pasta nova.
 4. Copie a pasta `data/` e o `.env` da instalação anterior para a nova pasta.
 5. Não copie `.venv`, `__pycache__` ou `.pytest_cache`.
 6. Execute `iniciar.bat`.
@@ -61,3 +61,9 @@ No **Ver fatura**, os botões **‹ Anterior** e **Próxima ›** ao lado do mê
 ## Novidades da 1.8.6
 
 Em **Minhas contas → Editar → Preferências**, escolha a **forma de pagamento padrão desta conta**. Ao selecionar a conta em um lançamento ou recorrência novos, essa forma é preenchida sozinha. O Telegram também passa a usá-la quando a mensagem não diz como foi pago.
+
+## Novidades da 1.8.7
+
+**Importar do CSV:** depois de comparar, use **Selecionar todas que faltam no Luca** e **Cadastrar selecionadas no Luca**. As categorias são sugeridas e podem ser editadas depois.
+
+**Compra cancelada (ex.: Airbnb em 6x):** em Lançamentos, clique em excluir em qualquer parcela e escolha **Cancelar parcelas a partir de** a data em que cancelou. As parcelas já cobradas ficam. Quando o banco devolver o valor, registre o estorno como receita no Crédito, ou use o comparador de CSV, que mostra o estorno como "Só no Nubank" com o botão "Cadastrar".

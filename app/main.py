@@ -45,7 +45,7 @@ from .category_learning import explicit_category_requested, save_category_prefer
 from .finance import account_to_dict, calculate_account_balance, as_iso, credit_debt_breakdown, credit_statement_overview, format_brl, money, month_add, next_recurring_date, recurring_occurrences_between, _has_matching_recurring_transaction, to_cents, transaction_to_dict
 from .telegram_bot import TelegramBot
 
-APP_VERSION = "1.8.6"
+APP_VERSION = "1.8.7"
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 # On a Linux server the system clock is usually UTC. Setting TZ in .env (for
 # example TZ=America/Sao_Paulo) keeps "today", due dates and recurrences aligned
@@ -343,7 +343,7 @@ class AccountCreate(BaseModel):
 
 
 class AccountUpdate(BaseModel):
-    # Unknown fields are rejected: before 1.8.6 a field such as initial_balance
+    # Unknown fields are rejected: before 1.8.7 a field such as initial_balance
     # was silently ignored while the API answered "updated".
     model_config = ConfigDict(extra="forbid")
 
@@ -1732,6 +1732,42 @@ def update_transaction(transaction_id: int, payload: dict[str, Any] = Body(...))
         return transaction_to_dict(updated)
 
 
+class InstallmentCancel(BaseModel):
+    cancel_from: date
+
+
+@app.post("/transactions/{transaction_id}/cancel-installments", tags=["Lançamentos"])
+def cancel_installments(transaction_id: int, payload: InstallmentCancel):
+    """Cancelled purchase: remove the installments from a date on, keep those already charged.
+
+    The bank's refund of installments already charged is registered separately as an
+    income on credit (estorno) when it shows up on the statement.
+    """
+    with get_connection() as conn:
+        row = conn.execute("SELECT installment_group_id FROM transactions WHERE id=?", (transaction_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Lançamento não encontrado.")
+        if not row["installment_group_id"]:
+            raise HTTPException(status_code=422, detail="Este lançamento não é uma compra parcelada.")
+        group = row["installment_group_id"]
+        cutoff = payload.cancel_from.isoformat()
+        if conn.execute(
+            """SELECT 1 FROM friend_settlements s JOIN transactions t ON t.id=s.transaction_id
+               WHERE t.installment_group_id=? AND substr(t.occurred_at,1,10)>=? LIMIT 1""", (group, cutoff)).fetchone():
+            raise HTTPException(status_code=409, detail="Uma das parcelas está vinculada a um acerto em Devendo / A receber.")
+        deleted = conn.execute(
+            "DELETE FROM transactions WHERE installment_group_id=? AND substr(occurred_at,1,10)>=?", (group, cutoff)
+        ).rowcount
+        kept = conn.execute("SELECT COUNT(*) FROM transactions WHERE installment_group_id=?", (group,)).fetchone()[0]
+    if not deleted:
+        raise HTTPException(status_code=422, detail="Nenhuma parcela a partir dessa data.")
+    message = f"{deleted} parcela(s) cancelada(s)."
+    if kept:
+        message += (f" {kept} parcela(s) já cobrada(s) foram mantidas: quando o banco devolver o valor, registre o estorno "
+                    "como receita no Crédito (ou use “Cadastrar” na comparação com o CSV).")
+    return {"deleted": deleted, "kept": kept, "message": message}
+
+
 @app.delete("/transactions/{transaction_id}", tags=["Lançamentos"])
 def delete_transaction(transaction_id: int, delete_installment_group: bool = False):
     with get_connection() as conn:
@@ -2104,7 +2140,7 @@ def _card_statement_dates(card, year: int, month: int) -> tuple[date, date, date
     previous_close = date(previous_month.year, previous_month.month, min(closing_day, calendar.monthrange(previous_month.year, previous_month.month)[1]))
     # Each purchase belongs to exactly one statement. As in Nubank ("melhor dia de compra"),
     # a purchase made on the closing day already goes to the next statement, so a statement
-    # covers [previous closing day, closing day - 1]. Before 1.8.6 both closing days were
+    # covers [previous closing day, closing day - 1]. Before 1.8.7 both closing days were
     # included and boundary purchases were listed in two statements.
     start_date = previous_close
     period_end = close_date - timedelta(days=1)
@@ -2308,6 +2344,89 @@ async def preview_card_reconciliation(
         "suggestions": result["suggestions"],
         "read_only": True,
     }
+
+
+_BANK_PREFIX_NAMES = {"ifd": "iFood", "pg": "", "mp": "", "pag": "", "infpay": "", "glx": "", "ec": "", "dl": "", "ebn": ""}
+
+
+def clean_bank_title(title: str) -> str:
+    """Readable description from a bank line: 'Ifd*45.684.132 Sandra' -> 'iFood Sandra'."""
+    text = re.sub(r"(?i)\s*-\s*parcela\s*\d{1,2}\s*/\s*\d{1,2}\s*$", "", (title or "").strip())
+    quoted = re.match(r'(?i)^(estorno|iof|cr[eé]dito)\s+de\s+"(.+?)"', text)
+    if quoted:
+        label = {"estorno": "Estorno", "iof": "IOF"}.get(quoted.group(1).casefold(), "Crédito")
+        return f"{label} {clean_bank_title(quoted.group(2))}"[:160]
+    if "*" in text:
+        left, right = (part.strip() for part in text.split("*", 1))
+        mapped = _BANK_PREFIX_NAMES.get(left.casefold())
+        if mapped is not None:
+            text = f"{mapped} {right}".strip()
+        elif right.casefold().replace(" ", "") in left.casefold().replace(" ", "") or left.casefold().startswith(right.casefold()):
+            text = left
+        else:
+            text = f"{left} {right}"
+    text = re.sub(r"\b\d{2}\.\d{3}\.\d{3}\b", " ", text)      # CNPJ fragments
+    text = re.sub(r"\s+", " ", text).strip(" -*")
+    return (text or title or "Compra")[:160]
+
+
+class StatementImportLine(BaseModel):
+    date: date
+    title: str = Field(min_length=1, max_length=200)
+    amount: Decimal = Field(gt=0)
+    kind: Literal["expense", "income"]
+
+
+class StatementImport(BaseModel):
+    lines: list[StatementImportLine] = Field(min_length=1, max_length=300)
+
+
+@app.post("/cards/{card_id}/reconciliation/import", tags=["Cartões"])
+def import_statement_lines(card_id: int, payload: StatementImport):
+    """Register bank lines missing in Luca as credit entries on this account.
+
+    Categories come from the profile's history, then from the pt-BR dictionary; refunds go to
+    "Reembolsos". A first installment ("Parcela 1/6") creates the whole installment plan.
+    """
+    from .assistant import _detect_category
+    from .reconciliation import installment_of
+
+    created, skipped = 0, 0
+    with get_connection() as conn:
+        account = get_account_or_404(conn, card_id)
+        for line in payload.lines:
+            description = clean_bank_title(line.title)
+            amount_cents = to_cents(line.amount)
+            if conn.execute(
+                """SELECT 1 FROM transactions WHERE account_id=? AND kind=? AND amount_cents=? AND payment_method='credit'
+                   AND date(occurred_at)=? AND (description=? OR notes LIKE ?) LIMIT 1""",
+                (card_id, line.kind, amount_cents, line.date.isoformat(), description, f"%{line.title[:80]}%"),
+            ).fetchone():
+                skipped += 1   # already imported (double click, or a second import of the same file)
+                continue
+            plain = line.title.casefold()
+            if line.kind == "income":
+                category = "Reembolsos"
+            elif plain.startswith("iof"):
+                category = "Tarifas e encargos"
+            else:
+                suggestion = suggest_category_from_history(conn, description, kind="expense")
+                category = suggestion["category"] if suggestion else _detect_category(line.title, description)
+            installment = installment_of(line.title)
+            total = installment[1] if installment and installment[0] == 1 and line.kind == "expense" else 1
+            if installment and total == 1:
+                description = f"{description} ({installment[0]}/{installment[1]})"[:160]
+            create_transaction_rows(conn, {
+                "account_id": account["id"], "kind": line.kind, "amount": line.amount, "description": description,
+                "category": category, "payment_method": "credit", "occurred_at": line.date.isoformat() + "T12:00:00",
+                "notes": f"Importado do CSV do banco: {line.title}"[:500], "installments_total": total,
+                "installment_amount_mode": "per_installment",
+            })
+            created += 1
+    message = f"{created} lançamento(s) cadastrado(s) a partir do CSV."
+    if skipped:
+        message += f" {skipped} já existia(m) e não foi(ram) duplicado(s)."
+    return {"created": created, "skipped": skipped, "message": message}
 
 
 class ReconciliationLink(BaseModel):
