@@ -201,7 +201,7 @@ class TelegramBot:
             with self._http_client_lock:
                 if self._http_client is None or self._http_client.is_closed:
                     self._http_client = self._create_http_client(
-                        user_agent="Luca-Finance-Assistant/1.8.7",
+                        user_agent="Luca-Finance-Assistant/1.9.0",
                         max_connections=16,
                         max_keepalive=8,
                         keepalive_expiry=30.0,
@@ -214,7 +214,7 @@ class TelegramBot:
             with self._audio_http_client_lock:
                 if self._audio_http_client is None or self._audio_http_client.is_closed:
                     self._audio_http_client = self._create_http_client(
-                        user_agent="Luca-Finance-Assistant/1.8.7-Audio",
+                        user_agent="Luca-Finance-Assistant/1.9.0-Audio",
                         max_connections=4,
                         max_keepalive=2,
                         keepalive_expiry=15.0,
@@ -1111,7 +1111,7 @@ Mensagens claras recebidas enquanto o Luca estava offline podem ser registradas 
                 due = f" · vence {_iso_date(item['due_date'])}" if item.get("due_date") else ""
                 lines.append(f"• {direction} {item['person_name']} — {item['description']}: R$ {_brl(item['remaining_amount'])}{due}")
             if len(entries) > 20:
-                lines.append(f"… e mais {len(entries) - 20} compromisso(s). Consulte o painel para ver todos.")
+                lines.append(f"… e mais {len(entries) - 20} " + ("compromisso" if len(entries) - 20 == 1 else "compromissos") + ". Consulte o painel para ver todos.")
         else:
             lines.append("\nNenhum compromisso em aberto.")
         lines.append("\nPara cadastrar um novo valor, toque em uma das opções abaixo ou use /novoacerto.")

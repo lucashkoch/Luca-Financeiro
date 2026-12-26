@@ -1,3 +1,33 @@
+## 1.9.0 — revisão completa: correções, formatação e produtividade
+
+### Correções
+- **Erros internos com números absurdos:** 29 rotas da API respondiam "erro inesperado" com IDs ou valores fora do limite (ex.: `1e309`, IDs com 23 dígitos). Agora respondem 404 ou uma mensagem clara. Valores aceitos: de R$ 0,01 a R$ 999.999.999,99, arredondados para centavos.
+- **Mensagens de validação:** apareciam como "[object Object]" ou em inglês ("String should have at least 2 characters"). Agora são frases em português, como "Nome: precisa ter pelo menos 2 caracteres."
+- **Saldo previsto no fim do mês** ignorava fatura vencida e não paga, mostrando um saldo melhor do que o real. Agora ela entra nas saídas previstas e aparece na agenda.
+- **"Ver fatura" divergia do card da conta:** a fatura de dezembro podia aparecer como R$ 953,46 vencida enquanto o card mostrava R$ 277,81 em aberto. Agora a fatura usa a mesma regra (pagamentos e créditos quitam primeiro a fatura mais antiga) e mostra "Pago ou abatido" e "Falta pagar".
+- **Gráfico de categorias** desenhava só as 7 maiores e deixava um buraco na rosca; as demais agora entram como "Outras".
+- **Lançamentos em notebook (1366 px):** a busca sumia e os filtros apareciam cortados ("Todos os tip"). No celular, os filtros viravam quadradinhos sem texto.
+- **Tabelas no celular** (Lançamentos, Recorrências, Devendo) cortavam o valor e os botões. Agora cada linha vira um cartão.
+- **Painel "Transferências e pagamentos de fatura":** o título encostava na borda.
+
+### Formatação
+- **Mês em português:** os seletores de mês mostravam o idioma do navegador ("December 2026"). Agora são "dezembro de 2026", com setas e um quadro para escolher o mês.
+- **Valores em reais:** os campos aceitam "1.234,56", "12,50" ou "R$ 12" (antes, navegadores em inglês recusavam a vírgula) e formatam ao sair do campo. A API também aceita esse formato.
+- **Arquivo:** "Choose File / No file chosen" virou "Escolher arquivo / Nenhum arquivo escolhido".
+- **Plurais:** fim de "parcela(s)", "lançamento(s)", "previsão(ões)" e afins no painel, no Telegram e nas mensagens: agora "1 parcela", "3 parcelas".
+- **Relatórios:** meses como "jul, ago, set" (antes "07, 08, 09"), escala no gráfico e porcentagem de cada categoria, com a cor do gráfico.
+- "Pix" com a grafia oficial em todo lugar; "Fatura vence amanhã" em vez de "em 1 dia(s)".
+
+### Novidades
+- **Ações em massa em Lançamentos:** marque vários e mude a categoria, mude a data ou exclua de uma vez.
+- **Totais do filtro:** entradas, saídas e resultado de todos os lançamentos do filtro (não só da página).
+- **Aviso de duplicado:** ao cadastrar um lançamento com o mesmo valor, na mesma conta e em data próxima de outro, o Luca pergunta antes de gravar.
+- **Limite do cartão em contas como a Nubank:** informe o limite em Editar conta → Cartão. O card mostra quanto está disponível (parcelas futuras incluídas, como no banco), e a Visão geral avisa a partir de 80%.
+- **"Ver fatura" mais claro:** status (Aberta, Fechada, Vencida, Paga), "Já no banco" × "Ainda não cobrado" (recorrências previstas e compras com data futura) e os pagamentos da fatura na lista.
+- **Minhas contas:** suas contas aparecem primeiro; os totais separam "Em contas e carteiras" de "Reservas e investimentos".
+- **Atalhos:** `N` abre um novo lançamento; `/` vai para a busca de lançamentos.
+- **287 testes aprovados.**
+
 ## 1.8.7 — importar do CSV o que falta e cancelar parcelas
 
 - **Importar do CSV:** no resultado de "Comparar CSV", selecione as linhas "Só no Nubank" (ou "Selecionar todas que faltam no Luca") e clique em **Cadastrar selecionadas no Luca**. As compras viram lançamentos no crédito da conta:

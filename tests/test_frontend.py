@@ -19,7 +19,7 @@ def test_dates_are_directly_editable_in_brazilian_format():
     html = (ROOT / "app/static/index.html").read_text(encoding="utf-8")
     js = (ROOT / "app/static/app.js").read_text(encoding="utf-8")
     assert 'type="date"' not in html
-    assert html.count('class="date-br"') == 11  # + "cancelar parcelas a partir de" (1.8.7)
+    assert html.count('class="date-br"') == 12  # + cancel installments (1.8.7) + bulk date (1.9.0)
     assert 'inputmode="numeric"' in html
     assert 'placeholder="dd/mm/aaaa"' in html
     assert 'data-default-today' in html
@@ -239,11 +239,11 @@ def test_friend_person_report_filter_and_print_are_available():
 def test_luca_brand_assets_are_used_in_app_login_and_favicon():
     html = (ROOT / "app/static/index.html").read_text(encoding="utf-8")
     auth_html = (ROOT / "app/static/auth.html").read_text(encoding="utf-8")
-    assert 'src="/static/luca-mark.png?v=1.8.7"' in html
-    assert 'src="/static/luca-mark.png?v=1.8.7"' in html
-    assert 'src="/static/luca-logo-full.png?v=1.8.7"' in auth_html
-    assert 'href="/static/luca-mark.png?v=1.8.7"' in html
-    assert 'href="/static/luca-mark.png?v=1.8.7"' in auth_html
+    assert 'src="/static/luca-mark.png?v=1.9.0"' in html
+    assert 'src="/static/luca-mark.png?v=1.9.0"' in html
+    assert 'src="/static/luca-logo-full.png?v=1.9.0"' in auth_html
+    assert 'href="/static/luca-mark.png?v=1.9.0"' in html
+    assert 'href="/static/luca-mark.png?v=1.9.0"' in auth_html
     for asset in ("luca-mark.png", "luca-logo-full.png"):
         path = ROOT / "app/static" / asset
         assert path.is_file() and path.stat().st_size > 1000
@@ -296,7 +296,7 @@ def test_statement_modal_displays_recurring_forecasts_and_recurring_payment_meth
     recurring_table = html[html.index('id="recurring-table"')-450:html.index('id="recurring-table"')]
     assert '<th>FORMA DE PAGAMENTO</th>' in recurring_table
     assert 'payment_method_display' in js
-    assert 'forecast_count' in js
+    assert 'not_yet_charged_total' in js  # 1.9.0: summary splits charged vs. not yet charged
     assert 'PREVISTO' in js
     assert 'is_forecast' in js
 
@@ -372,7 +372,7 @@ def test_transaction_history_has_payment_method_filter_wired_to_paginated_api():
     html = (ROOT / "app/static/index.html").read_text(encoding="utf-8")
     js = (ROOT / "app/static/app.js").read_text(encoding="utf-8")
     assert 'id="tx-payment-filter"' in html
-    assert "Todas as formas de pagamento" in html
+    assert "Todas as formas</option>" in html  # shortened in 1.9.0 so it fits the filter grid
     assert "function fillPaymentMethodFilter()" in js
     assert "params.set('payment_method_id'" in js
     assert "#tx-payment-filter" in js
