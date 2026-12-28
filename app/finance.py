@@ -185,6 +185,23 @@ def account_to_dict(conn, account: Any, as_of: date | None = None) -> dict[str, 
     balance = calculate_account_balance(conn, account, as_of=as_of)
     is_card = account["account_type"] == "credit_card"
     limit_cents = account["credit_limit_cents"] if "credit_limit_cents" in account.keys() else 0
+    closing_day = account["closing_day"] if "closing_day" in account.keys() else None
+    credit_used = None
+    available = money(min(limit_cents, max(0, limit_cents - balance))) if is_card and limit_cents else None
+    if not is_card and closing_day and limit_cents:
+        # Banks commit the whole purchase against the limit, future installments included.
+        cutoff = _effective_date(as_of)
+        spent = conn.execute(
+            """SELECT COALESCE(SUM(CASE WHEN kind='expense' THEN amount_cents ELSE -amount_cents END),0) total
+               FROM transactions WHERE account_id=? AND payment_method='credit'
+                 AND (substr(occurred_at,1,10)<=? OR installment_group_id IS NOT NULL)""",
+            (account["id"], cutoff)).fetchone()["total"]
+        paid = conn.execute(
+            "SELECT COALESCE(SUM(amount_cents),0) total FROM credit_payments WHERE credit_account_id=? AND substr(occurred_at,1,10)<=?",
+            (account["id"], cutoff)).fetchone()["total"]
+        used_cents = max(0, int(spent) - int(paid))
+        credit_used = money(used_cents)
+        available = money(max(0, limit_cents - used_cents))
     return {
         "id": account["id"],
         "name": account["name"],
@@ -194,7 +211,8 @@ def account_to_dict(conn, account: Any, as_of: date | None = None) -> dict[str, 
         "balance_cents": balance,
         "balance_meaning": "debt" if is_card else "available_balance",
         "credit_limit": money(limit_cents),
-        "available_limit": money(min(limit_cents, max(0, limit_cents - balance))) if is_card and limit_cents else None,
+        "available_limit": available,
+        "credit_used": credit_used,
         "closing_day": account["closing_day"] if "closing_day" in account.keys() else None,
         "due_day": account["due_day"] if "due_day" in account.keys() else None,
         "is_default": bool(account["is_default"]) if "is_default" in account.keys() else False,

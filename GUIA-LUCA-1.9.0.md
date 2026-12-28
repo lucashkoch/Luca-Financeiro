@@ -1,4 +1,4 @@
-# Luca 1.8.7 (inclui 1.8.0 a 1.8.6) — agenda financeira, alertas e revisão completa
+# Luca 1.9.0 (inclui 1.8.0 a 1.8.7) — agenda financeira, alertas e revisão completa
 
 Não há migração de banco. Tudo o que é novo é calculado a partir dos dados que você já tem.
 
@@ -20,7 +20,7 @@ Não há migração de banco. Tudo o que é novo é calculado a partir dos dados
 
 1. Feche o Luca e o serviço do Telegram, se estiverem abertos.
 2. Faça uma cópia de segurança da pasta `data/` e do arquivo `.env`.
-3. Extraia o ZIP 1.8.7 em uma pasta nova.
+3. Extraia o ZIP 1.9.0 em uma pasta nova.
 4. Copie a pasta `data/` e o `.env` da instalação anterior para a nova pasta.
 5. Não copie `.venv`, `__pycache__` ou `.pytest_cache`.
 6. Execute `iniciar.bat`.
@@ -67,3 +67,21 @@ Em **Minhas contas → Editar → Preferências**, escolha a **forma de pagament
 **Importar do CSV:** depois de comparar, use **Selecionar todas que faltam no Luca** e **Cadastrar selecionadas no Luca**. As categorias são sugeridas e podem ser editadas depois.
 
 **Compra cancelada (ex.: Airbnb em 6x):** em Lançamentos, clique em excluir em qualquer parcela e escolha **Cancelar parcelas a partir de** a data em que cancelou. As parcelas já cobradas ficam. Quando o banco devolver o valor, registre o estorno como receita no Crédito, ou use o comparador de CSV, que mostra o estorno como "Só no Nubank" com o botão "Cadastrar".
+
+## Novidades da 1.9.0
+
+Não há migração de banco: a atualização é igual às anteriores.
+
+**Lançamentos**
+- Marque a caixinha de vários lançamentos (ou a do cabeçalho, para a página toda). Aparece uma barra para **mudar a categoria**, **mudar a data** ou **excluir** todos de uma vez. Em compras parceladas, só as parcelas marcadas mudam.
+- Acima da lista ficam os **totais do filtro**: entradas, saídas e resultado de tudo o que o filtro encontrou.
+- Ao cadastrar algo com o mesmo valor, na mesma conta e em data próxima de outro lançamento, o Luca pergunta se não é duplicado.
+- Digite valores do jeito brasileiro: `1.234,56` ou `12,50`.
+- Atalhos: `N` abre um novo lançamento e `/` leva à busca.
+
+**Cartão**
+- Em **Minhas contas → Editar → Cartão**, informe o **limite**. O card mostra quanto está disponível, contando as parcelas futuras como o banco faz. A partir de 80% aparece um aviso na Visão geral.
+- **Ver fatura** mostra o status (Aberta, Fechada, Vencida ou Paga), quanto já foi pago ou abatido e quanto falta pagar, pela mesma regra do card da conta.
+- Na fatura aberta, "Já no banco" é o número para comparar com o app do banco hoje; "Ainda não cobrado" são as recorrências previstas e as compras com data futura.
+
+**Visão geral:** o saldo previsto do fim do mês agora desconta fatura vencida e não paga.

@@ -20,16 +20,17 @@ import urllib.request
 import uuid
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import Body, FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.background import BackgroundTask
 from fastapi.staticfiles import StaticFiles
 from dotenv import load_dotenv
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field
 
 from .assistant import (
     AudioTranscriptionError,
@@ -45,7 +46,7 @@ from .category_learning import explicit_category_requested, save_category_prefer
 from .finance import account_to_dict, calculate_account_balance, as_iso, credit_debt_breakdown, credit_statement_overview, format_brl, money, month_add, next_recurring_date, recurring_occurrences_between, _has_matching_recurring_transaction, to_cents, transaction_to_dict
 from .telegram_bot import TelegramBot
 
-APP_VERSION = "1.8.7"
+APP_VERSION = "1.9.0"
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 # On a Linux server the system clock is usually UTC. Setting TZ in .env (for
 # example TZ=America/Sao_Paulo) keeps "today", due dates and recurrences aligned
@@ -279,6 +280,84 @@ app = FastAPI(
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
+_FIELD_LABELS = {
+    "name": "Nome", "display_name": "Nome", "email": "E-mail", "password": "Senha", "new_password": "Nova senha",
+    "current_password": "Senha atual", "amount": "Valor", "target_amount": "Valor da meta", "current_amount": "Valor atual",
+    "description": "Descrição", "category": "Categoria", "account_id": "Conta", "from_account_id": "Conta de origem",
+    "to_account_id": "Conta de destino", "credit_account_id": "Cartão", "occurred_at": "Data", "due_date": "Vencimento",
+    "next_due_date": "Próximo vencimento", "initial_balance": "Saldo inicial", "credit_limit": "Limite",
+    "closing_day": "Dia de fechamento", "due_day": "Dia de vencimento", "person_name": "Pessoa", "notes": "Observações",
+    "installments_total": "Parcelas", "year": "Ano", "month": "Mês", "settled_at": "Data do acerto",
+    "target_date": "Data da meta", "remind_on": "Lembrar em", "frequency": "Frequência", "kind": "Tipo",
+    "payment_method": "Forma de pagamento", "payment_method_id": "Forma de pagamento", "cancel_from": "Data",
+    "file": "Arquivo", "lines": "Linhas", "items": "Itens", "period": "Período", "direction": "Tipo",
+    "date": "Data", "title": "Descrição", "limit": "Limite de itens", "offset": "Início", "q": "Busca",
+}
+
+
+def _validation_message(error: dict) -> str:
+    """Turn one pydantic error into a short Portuguese sentence."""
+    kind, ctx = error.get("type", ""), error.get("ctx") or {}
+    loc = [str(part) for part in error.get("loc", ()) if part not in ("body", "query", "path")]
+    field = next((p for p in reversed(loc) if not p.isdigit()), "")
+    label = _FIELD_LABELS.get(field, field.replace("_", " ").capitalize() if field else "Dados enviados")
+    if kind == "missing":
+        text = "é obrigatório"
+    elif kind == "string_too_short":
+        text = f"precisa ter pelo menos {ctx.get('min_length')} caractere" + ("s" if ctx.get("min_length") != 1 else "")
+    elif kind == "string_too_long":
+        text = f"pode ter no máximo {ctx.get('max_length')} caracteres"
+    elif kind in ("too_short", "too_long"):
+        text = "tem uma quantidade de itens fora do permitido"
+    elif kind.startswith(("decimal", "float")):
+        text = "precisa ser um número válido"
+    elif kind.startswith("int"):
+        text = "precisa ser um número inteiro"
+    elif kind in ("greater_than", "greater_than_equal", "less_than", "less_than_equal"):
+        limits = {"greater_than": ("maior que", "gt"), "greater_than_equal": ("no mínimo", "ge"),
+                  "less_than": ("menor que", "lt"), "less_than_equal": ("no máximo", "le")}[kind]
+        text = f"precisa ser {limits[0]} {ctx.get(limits[1])}"
+    elif kind.startswith(("date", "datetime", "time")):
+        text = "precisa ser uma data válida"
+    elif kind in ("literal_error", "enum"):
+        text = "tem uma opção inválida"
+    elif kind == "value_error":
+        text = str(error.get("msg", "")).removeprefix("Value error, ")
+    elif kind == "extra_forbidden":
+        text = "não é um campo reconhecido"
+    elif kind in ("json_invalid", "model_attributes_type", "dict_type", "model_type", "list_type"):
+        return "Os dados enviados estão em um formato inválido."
+    elif kind == "string_pattern_mismatch":
+        text = "está em um formato inválido"
+    else:
+        text = str(error.get("msg", "é inválido"))
+    return f"{label}: {text}."
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request: Request, exc: RequestValidationError):
+    """Validation errors used to reach the panel as an English list ("[object Object]")."""
+    messages: list[str] = []
+    for error in exc.errors():
+        message = _validation_message(error)
+        if message not in messages:
+            messages.append(message)
+    return JSONResponse({"detail": " ".join(messages[:4]) or "Dados inválidos.", "errors": jsonable_errors(exc)}, status_code=422)
+
+
+def jsonable_errors(exc: RequestValidationError) -> list[dict]:
+    return [{"loc": list(e.get("loc", ())), "type": e.get("type"), "msg": str(e.get("msg"))} for e in exc.errors()]
+
+
+@app.exception_handler(OverflowError)
+async def overflow_error_handler(request: Request, exc: OverflowError):
+    """A number beyond SQLite's 64-bit range can never match a record."""
+    too_big = any(str(v).lstrip("-").isdigit() and abs(int(v)) > 2**63 - 1 for v in request.path_params.values())
+    if too_big:
+        return JSONResponse({"detail": "Registro não encontrado."}, status_code=404)
+    return JSONResponse({"detail": "Um dos números enviados está fora do intervalo permitido."}, status_code=422)
+
+
 @app.exception_handler(Exception)
 async def unexpected_error_handler(request: Request, exc: Exception):
     """Log unexpected failures with context and answer with a message the panel can show."""
@@ -331,11 +410,55 @@ async def security_headers(request: Request, call_next):
     return response
 
 
+MAX_MONEY = Decimal("999999999.99")
+
+
+def plural(count: int, one: str, many: str) -> str:
+    """'1 parcela' / '3 parcelas' (user-facing text used to say 'parcela(s)')."""
+    return f"{count} {one if count == 1 else many}"
+
+
+def _money(value: Decimal) -> Decimal:
+    """Reject values SQLite cannot store as cents and round to centavos."""
+    if not value.is_finite() or abs(value) > MAX_MONEY:
+        raise ValueError("está fora do limite: use até R$ 999.999.999,99")
+    return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _positive_money(value: Decimal) -> Decimal:
+    value = _money(value)
+    if value <= 0:
+        raise ValueError("precisa ser de pelo menos R$ 0,01")
+    return value
+
+
+def _non_negative_money(value: Decimal) -> Decimal:
+    value = _money(value)
+    if value < 0:
+        raise ValueError("não pode ser negativo")
+    return value
+
+
+def _money_text(value: Any) -> Any:
+    """Accept Brazilian text such as "1.234,56" or "R$ 12,50" from API clients."""
+    if isinstance(value, str):
+        text = value.replace("R$", "").replace("\xa0", "").replace(" ", "").strip()
+        if "," in text:
+            text = text.replace(".", "").replace(",", ".")
+        return text
+    return value
+
+
+Money = Annotated[Decimal, BeforeValidator(_money_text), AfterValidator(_money)]
+PositiveMoney = Annotated[Decimal, BeforeValidator(_money_text), AfterValidator(_positive_money)]
+NonNegativeMoney = Annotated[Decimal, BeforeValidator(_money_text), AfterValidator(_non_negative_money)]
+
+
 class AccountCreate(BaseModel):
     name: str = Field(min_length=2, max_length=60)
     account_type: Literal["checking", "savings", "wallet", "investment", "credit_card", "other"] = "checking"
-    initial_balance: Decimal = Decimal("0.00")
-    credit_limit: Decimal = Decimal("0.00")
+    initial_balance: Money = Decimal("0.00")
+    credit_limit: NonNegativeMoney = Decimal("0.00")
     closing_day: int | None = Field(default=None, ge=1, le=31)
     due_day: int | None = Field(default=None, ge=1, le=31)
     is_default: bool = False
@@ -348,10 +471,10 @@ class AccountUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = Field(default=None, min_length=2, max_length=60)
-    initial_balance: Decimal | None = None
+    initial_balance: Money | None = None
     # Cards keep their own balance rules, so only the plain account types are interchangeable.
     account_type: Literal["checking", "savings", "wallet", "investment", "other"] | None = None
-    credit_limit: Decimal | None = None
+    credit_limit: NonNegativeMoney | None = None
     closing_day: int | None = Field(default=None, ge=1, le=31)
     due_day: int | None = Field(default=None, ge=1, le=31)
     is_default: bool | None = None
@@ -390,7 +513,7 @@ class TransactionCreate(BaseModel):
 
     account_id: int = Field(gt=0)
     kind: Literal["income", "expense"]
-    amount: Decimal = Field(gt=0, description="Valor total da compra ou valor de cada parcela, conforme installment_amount_mode.")
+    amount: PositiveMoney = Field(description="Valor total da compra ou valor de cada parcela, conforme installment_amount_mode.")
     description: str = Field(min_length=2, max_length=160)
     category: str = Field(default="Outros", min_length=2, max_length=60)
     payment_method: Literal["debit", "credit", "pix", "cash", "boleto", "transfer", "other"] = "other"
@@ -407,7 +530,7 @@ class TransactionCreate(BaseModel):
 class TransactionSplitItem(BaseModel):
     description: str = Field(min_length=2, max_length=160)
     category: str = Field(min_length=2, max_length=60)
-    amount: Decimal = Field(gt=0)
+    amount: PositiveMoney
 
 
 class TransactionSplitsUpdate(BaseModel):
@@ -423,7 +546,7 @@ class MonthlyReviewUpdate(BaseModel):
 class TransferCreate(BaseModel):
     from_account_id: int = Field(gt=0)
     to_account_id: int = Field(gt=0)
-    amount: Decimal = Field(gt=0)
+    amount: PositiveMoney
     description: str = Field(default="Transferência entre contas", min_length=2, max_length=160)
     occurred_at: datetime | None = None
 
@@ -432,13 +555,13 @@ class BudgetCreate(BaseModel):
     category: str = Field(min_length=2, max_length=60)
     year: int = Field(ge=2000, le=2100)
     month: int = Field(ge=1, le=12)
-    amount: Decimal = Field(gt=0)
+    amount: PositiveMoney
 
 
 class GoalCreate(BaseModel):
     name: str = Field(min_length=2, max_length=100)
-    target_amount: Decimal = Field(gt=0)
-    current_amount: Decimal = Field(default=Decimal("0.00"), ge=0)
+    target_amount: PositiveMoney
+    current_amount: NonNegativeMoney = Decimal("0.00")
     target_date: date | None = None
     notes: str | None = Field(default=None, max_length=500)
 
@@ -446,7 +569,7 @@ class GoalCreate(BaseModel):
 class RecurringCreate(BaseModel):
     account_id: int = Field(gt=0)
     kind: Literal["income", "expense"]
-    amount: Decimal = Field(gt=0)
+    amount: PositiveMoney
     description: str = Field(min_length=2, max_length=160)
     category: str = Field(default="Outros", min_length=2, max_length=60)
     payment_method: Literal["debit", "credit", "pix", "cash", "boleto", "transfer", "other"] | None = None
@@ -458,7 +581,7 @@ class RecurringCreate(BaseModel):
 class RecurringUpdate(BaseModel):
     account_id: int | None = Field(default=None, gt=0)
     kind: Literal["income", "expense"] | None = None
-    amount: Decimal | None = Field(default=None, gt=0)
+    amount: PositiveMoney | None = None
     description: str | None = Field(default=None, min_length=2, max_length=160)
     category: str | None = Field(default=None, min_length=2, max_length=60)
     payment_method: Literal["debit", "credit", "pix", "cash", "boleto", "transfer", "other"] | None = None
@@ -484,7 +607,7 @@ class PaymentMethodUpdate(BaseModel):
 class CreditPaymentCreate(BaseModel):
     credit_account_id: int = Field(gt=0, description="Conta/banco associado à compra no crédito")
     from_account_id: int = Field(gt=0, description="Conta da qual saiu o dinheiro para pagar a fatura")
-    amount: Decimal = Field(gt=0)
+    amount: PositiveMoney
     occurred_at: date | None = None
     description: str = Field(default="Pagamento de compras no crédito", min_length=2, max_length=160)
 
@@ -493,7 +616,7 @@ class FriendEntryCreate(BaseModel):
     person_name: str = Field(min_length=2, max_length=80)
     direction: Literal["receivable", "payable"]
     description: str = Field(min_length=2, max_length=160)
-    amount: Decimal = Field(gt=0)
+    amount: PositiveMoney
     due_date: date | None = None
     remind_on: date | None = None
     reminder_enabled: bool = True
@@ -501,7 +624,7 @@ class FriendEntryCreate(BaseModel):
 
 
 class FriendSettlementCreate(BaseModel):
-    amount: Decimal = Field(gt=0)
+    amount: PositiveMoney
     settled_at: date = Field(default_factory=date.today)
     description: str | None = Field(default=None, max_length=160)
     # Optional for Telegram/API clients: when omitted, the profile default account
@@ -513,7 +636,7 @@ class FriendSettlementCreate(BaseModel):
 
 class FriendEntryUpdate(BaseModel):
     description: str | None = Field(default=None, min_length=2, max_length=160)
-    amount: Decimal | None = Field(default=None, gt=0)
+    amount: PositiveMoney | None = None
     due_date: date | None = None
     remind_on: date | None = None
     reminder_enabled: bool | None = None
@@ -808,7 +931,7 @@ def auth_login(payload: AuthLogin, request: Request):
     if wait:
         minutes = max(1, round(wait / 60))
         raise HTTPException(status_code=429, headers={"Retry-After": str(wait)},
-                            detail=f"Muitas tentativas de login. Aguarde cerca de {minutes} minuto(s) e tente novamente.")
+                            detail=f"Muitas tentativas de login. Aguarde cerca de {plural(minutes, 'minuto', 'minutos')} e tente novamente.")
     user = auth.authenticate(payload.email, payload.password)
     if not user:
         auth.record_login_failure(*keys)
@@ -1120,8 +1243,8 @@ def create_credit_payment(payload: CreditPaymentCreate):
 def create_account(payload: AccountCreate):
     if not payload.initial_balance.is_finite() or not payload.credit_limit.is_finite():
         raise HTTPException(status_code=422, detail="Informe valores monetários válidos.")
-    if payload.account_type != "credit_card" and payload.credit_limit != 0:
-        raise HTTPException(status_code=422, detail="O limite de crédito só se aplica a uma conta do tipo cartão.")
+    if payload.account_type != "credit_card" and payload.credit_limit != 0 and not payload.closing_day:
+        raise HTTPException(status_code=422, detail="Para informar o limite do cartão, preencha também o dia de fechamento da fatura.")
     initial = to_cents(payload.initial_balance)
     limit = to_cents(payload.credit_limit)
     if payload.account_type == "credit_card" and (initial < 0 or limit < 0):
@@ -1153,7 +1276,11 @@ def update_account(account_id: int, payload: AccountUpdate):
         if "name" in data:
             data["name"] = data["name"].strip()
         if "credit_limit" in data:
-            data["credit_limit_cents"] = to_cents(Decimal(str(data.pop("credit_limit"))))
+            limit_cents = to_cents(Decimal(str(data.pop("credit_limit") or 0)))
+            closing = data["closing_day"] if "closing_day" in data else account["closing_day"]
+            if limit_cents and account["account_type"] != "credit_card" and not closing:
+                raise HTTPException(status_code=422, detail="Para informar o limite do cartão, preencha também o dia de fechamento da fatura.")
+            data["credit_limit_cents"] = limit_cents
         if "account_type" in data:
             if data["account_type"] is None:
                 raise HTTPException(status_code=422, detail="Escolha o tipo da conta.")
@@ -1247,10 +1374,10 @@ def permanently_delete_account(account_id: int):
         usage = account_reference_counts(conn, account_id)
         if usage["total"]:
             details = []
-            for key, label in (("transactions", "lançamento(s)"), ("transfers", "transferência(s)"),
-                               ("recurrences", "recorrência(s)"), ("credit_payments", "pagamento(s) de crédito")):
+            for key, one, many in (("transactions", "lançamento", "lançamentos"), ("transfers", "transferência", "transferências"),
+                                   ("recurrences", "recorrência", "recorrências"), ("credit_payments", "pagamento de fatura", "pagamentos de fatura")):
                 if usage[key]:
-                    details.append(f"{usage[key]} {label}")
+                    details.append(plural(usage[key], one, many))
             raise HTTPException(
                 status_code=409,
                 detail="Esta conta possui histórico vinculado (" + ", ".join(details) + "). Para preservar seu histórico financeiro, ela não pode ser excluída permanentemente.",
@@ -1380,9 +1507,13 @@ def page_transactions(
                 conditions.append("t.payment_method_id=?")
                 params.append(payment_method_id)
         where = "WHERE " + " AND ".join(conditions) if conditions else ""
-        total = int(conn.execute(
-            f"SELECT COUNT(*) FROM transactions t JOIN accounts a ON a.id=t.account_id {where}", params
-        ).fetchone()[0])
+        summary = conn.execute(
+            f"""SELECT COUNT(*) n,
+                COALESCE(SUM(CASE WHEN t.kind='income' THEN t.amount_cents END),0) income,
+                COALESCE(SUM(CASE WHEN t.kind='expense' THEN t.amount_cents END),0) expense
+                FROM transactions t JOIN accounts a ON a.id=t.account_id {where}""", params
+        ).fetchone()
+        total = int(summary["n"])
         total_pages = max(1, (total + page_size - 1) // page_size)
         page = min(page, total_pages)
         offset = (page - 1) * page_size
@@ -1394,7 +1525,73 @@ def page_transactions(
                 {where} ORDER BY t.occurred_at DESC,t.id DESC LIMIT ? OFFSET ?""", (*params, page_size, offset)
         ).fetchall()
         return {"items": [transaction_to_dict(row) for row in rows], "total": total,
-                "page": page, "page_size": page_size, "total_pages": total_pages}
+                "page": page, "page_size": page_size, "total_pages": total_pages,
+                # Totals of the whole filter (every page), for the summary above the list.
+                "income_total": money(summary["income"]), "expense_total": money(summary["expense"]),
+                "net_total": money(summary["income"] - summary["expense"])}
+
+
+class TransactionBulk(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ids: list[int] = Field(min_length=1, max_length=500)
+    action: Literal["delete", "update"]
+    category: str | None = Field(default=None, min_length=2, max_length=60)
+    occurred_on: date | None = None
+    account_id: int | None = Field(default=None, gt=0)
+
+
+@app.post("/transactions/bulk", tags=["Lançamentos"])
+def bulk_transactions(payload: TransactionBulk):
+    """Apply one action to several selected transactions; each one is validated on its own."""
+    if payload.action == "update" and not (payload.category or payload.occurred_on or payload.account_id):
+        raise HTTPException(status_code=422, detail="Escolha o que alterar: categoria, data ou conta.")
+    done, failed = 0, []
+    for transaction_id in dict.fromkeys(payload.ids):
+        try:
+            if payload.action == "delete":
+                delete_transaction(transaction_id)
+            else:
+                patch: dict[str, Any] = {}
+                if payload.category:
+                    patch["category"] = payload.category.strip()
+                if payload.account_id:
+                    patch["account_id"] = payload.account_id
+                if payload.occurred_on:
+                    with get_connection() as conn:
+                        row = conn.execute("SELECT occurred_at FROM transactions WHERE id=?", (transaction_id,)).fetchone()
+                    if not row:
+                        raise HTTPException(status_code=404, detail="Lançamento não encontrado.")
+                    clock = str(row["occurred_at"])[11:19] if len(str(row["occurred_at"])) >= 19 else "12:00:00"
+                    patch["occurred_at"] = f"{payload.occurred_on.isoformat()}T{clock}"
+                update_transaction(transaction_id, patch)
+            done += 1
+        except HTTPException as exc:
+            failed.append({"id": transaction_id, "detail": exc.detail})
+    verb = "excluído" if payload.action == "delete" else "atualizado"
+    message = f"{done} lançamento{'s' if done != 1 else ''} {verb}{'s' if done != 1 else ''}."
+    if failed:
+        message += f" {len(failed)} não {'puderam' if len(failed) != 1 else 'pôde'} ser alterado{'s' if len(failed) != 1 else ''}: {failed[0]['detail']}"
+    return {"done": done, "failed": failed, "message": message}
+
+
+@app.get("/transactions/similar", tags=["Lançamentos"])
+def similar_transactions(account_id: int = Query(gt=0, lt=2**63), amount: str = Query(max_length=30),
+                         occurred_on: date = Query(), kind: Literal["income", "expense"] = "expense",
+                         exclude_id: int | None = Query(default=None, gt=0, lt=2**63)):
+    """Possible duplicates: same account, type and amount within two days."""
+    try:
+        cents = to_cents(_positive_money(Decimal(amount.replace(",", "."))))
+    except (InvalidOperation, ValueError):
+        return []
+    start, end = occurred_on - timedelta(days=2), occurred_on + timedelta(days=2)
+    with get_connection() as conn:
+        rows = conn.execute(
+            """SELECT id,description,occurred_at,amount_cents FROM transactions
+               WHERE account_id=? AND kind=? AND amount_cents=? AND substr(occurred_at,1,10) BETWEEN ? AND ? AND id<>?
+               ORDER BY ABS(julianday(substr(occurred_at,1,10))-julianday(?)),id DESC LIMIT 3""",
+            (account_id, kind, cents, start.isoformat(), end.isoformat(), exclude_id or 0, occurred_on.isoformat())).fetchall()
+    return [{"id": r["id"], "description": r["description"], "date": str(r["occurred_at"])[:10], "amount": money(r["amount_cents"])} for r in rows]
 
 
 @app.get("/transactions/{transaction_id}", tags=["Lançamentos"])
@@ -1761,9 +1958,9 @@ def cancel_installments(transaction_id: int, payload: InstallmentCancel):
         kept = conn.execute("SELECT COUNT(*) FROM transactions WHERE installment_group_id=?", (group,)).fetchone()[0]
     if not deleted:
         raise HTTPException(status_code=422, detail="Nenhuma parcela a partir dessa data.")
-    message = f"{deleted} parcela(s) cancelada(s)."
+    message = f"{plural(deleted, 'parcela cancelada', 'parcelas canceladas')}."
     if kept:
-        message += (f" {kept} parcela(s) já cobrada(s) foram mantidas: quando o banco devolver o valor, registre o estorno "
+        message += (f" {plural(kept, 'parcela já cobrada foi mantida', 'parcelas já cobradas foram mantidas')}: quando o banco devolver o valor, registre o estorno "
                     "como receita no Crédito (ou use “Cadastrar” na comparação com o CSV).")
     return {"deleted": deleted, "kept": kept, "message": message}
 
@@ -2003,7 +2200,7 @@ def insights_overview(days: int = Query(default=30, ge=7, le=90)):
             days_left = (date.fromisoformat(statement["current_due_date"]) - today).days
             if bill_closed and days_left <= 5:
                 alerts.append({"level": "warning", "go": "accounts",
-                               "title": "Fatura vence " + ("hoje" if days_left == 0 else f"em {days_left} dia(s)"),
+                               "title": "Fatura vence " + ("hoje" if days_left == 0 else "amanhã" if days_left == 1 else f"em {days_left} dias"),
                                "detail": f"R$ {format_brl(Decimal(current_bill) / 100)} com vencimento em {date.fromisoformat(statement['current_due_date']).strftime('%d/%m')}. Registre o pagamento em Lançamentos → Pagar fatura do cartão."})
         for period in statement["future_periods"]:
             if period["due_date"] and period["due_date"] <= horizon.isoformat():
@@ -2012,6 +2209,11 @@ def insights_overview(days: int = Query(default=30, ge=7, le=90)):
                                  "direction": "out", "amount_cents": to_cents(Decimal(period["total"]))})
         previous_open = to_cents(Decimal(statement["previous_open"]))
         if previous_open > 0:
+            # Still has to be paid: it belongs in the expected outflows (before 1.9.0 it was left out,
+            # so the month-end estimate looked better than reality).
+            upcoming.append({"date": today.isoformat(), "type": "card_bill", "label": "Fatura do cartão",
+                             "description": "Fatura vencida sem pagamento registrado", "account": None,
+                             "direction": "out", "amount_cents": previous_open})
             alerts.append({"level": "danger", "go": "accounts", "title": "Fatura anterior em aberto",
                            "detail": f"R$ {format_brl(Decimal(previous_open) / 100)} de faturas já vencidas sem pagamento registrado."})
 
@@ -2030,6 +2232,14 @@ def insights_overview(days: int = Query(default=30, ge=7, le=90)):
 
         # 5) Accounts and budgets.
         for account in accounts:
+            limit_cents = to_cents(Decimal(account.get("credit_limit") or "0"))
+            if limit_cents > 0 and account.get("credit_used") is not None:
+                used = to_cents(Decimal(account["credit_used"]))
+                percent = used * 100 / limit_cents
+                if percent >= 80:
+                    alerts.append({"level": "danger" if used >= limit_cents else "warning", "go": "accounts",
+                                   "title": f"Limite do cartão {account['name']} " + ("esgotado" if used >= limit_cents else f"em {percent:.0f}%"),
+                                   "detail": f"R$ {format_brl(Decimal(used) / 100)} comprometidos de R$ {format_brl(Decimal(limit_cents) / 100)} (inclui parcelas futuras). Disponível: R$ {format_brl(Decimal(max(0, limit_cents - used)) / 100)}."})
             if account["account_type"] != "credit_card" and account["balance_cents"] < 0:
                 alerts.append({"level": "danger", "go": "accounts", "title": f"{account['name']} está negativa",
                                "detail": f"Saldo de R$ {format_brl(Decimal(account['balance_cents']) / 100)}. Se a conta já tinha dinheiro antes do Luca, confira o saldo inicial em Minhas contas → Editar."})
@@ -2373,7 +2583,7 @@ def clean_bank_title(title: str) -> str:
 class StatementImportLine(BaseModel):
     date: date
     title: str = Field(min_length=1, max_length=200)
-    amount: Decimal = Field(gt=0)
+    amount: PositiveMoney
     kind: Literal["expense", "income"]
 
 
@@ -2423,9 +2633,9 @@ def import_statement_lines(card_id: int, payload: StatementImport):
                 "installment_amount_mode": "per_installment",
             })
             created += 1
-    message = f"{created} lançamento(s) cadastrado(s) a partir do CSV."
+    message = f"{plural(created, 'lançamento cadastrado', 'lançamentos cadastrados')} a partir do CSV."
     if skipped:
-        message += f" {skipped} já existia(m) e não foi(ram) duplicado(s)."
+        message += f" {plural(skipped, 'já existia e não foi duplicado', 'já existiam e não foram duplicados')}."
     return {"created": created, "skipped": skipped, "message": message}
 
 
@@ -2456,7 +2666,7 @@ def save_reconciliation_link(card_id: int, payload: ReconciliationLink):
             [(card_id, payload.transaction_id, key) for key in keys],
         )
     return {"transaction_id": payload.transaction_id, "linked": len(keys),
-            "message": f"{len(keys)} linha(s) do banco agrupada(s) com “{transaction['description']}”."}
+            "message": f"{plural(len(keys), 'linha do banco agrupada', 'linhas do banco agrupadas')} com “{transaction['description']}”."}
 
 
 @app.delete("/cards/{card_id}/reconciliation/links/{transaction_id}", tags=["Cartões"])
@@ -2531,7 +2741,60 @@ def card_statement(card_id: int, year: int = Query(ge=2000, le=2100), month: int
                                      0 if item.get("is_opening_balance") else 1,
                                      1 if item.get("is_forecast") else 0,
                                      int(item.get("id") or 0)))
+        today_iso = date.today().isoformat()
+        # Future-dated single purchases are not on the bank's bill yet. Installments are: banks
+        # charge each installment when the cycle opens, whatever date Luca shows for it.
+        scheduled_cents = sum(int(r["amount_cents"]) if r["kind"] == "expense" else -int(r["amount_cents"])
+                              for r in rows if str(r["occurred_at"])[:10] > today_iso
+                              and int(r["installments_total"] or 1) <= 1 and not r["is_opening_balance"])
+        payments: list[dict[str, Any]] = []
+        if due_date:
+            previous_month = month_add(date(year, month, 1), -1)
+            previous_due = _card_statement_dates(card, previous_month.year, previous_month.month)[2]
+            window_start = (previous_due or start_date).isoformat()
+            for pay in conn.execute(
+                """SELECT p.id,p.amount_cents,p.occurred_at,p.description,a.name from_account
+                   FROM credit_payments p JOIN accounts a ON a.id=p.from_account_id
+                   WHERE p.credit_account_id=? AND substr(p.occurred_at,1,10)>? AND substr(p.occurred_at,1,10)<=?
+                   ORDER BY p.occurred_at,p.id""", (card_id, window_start, due_date.isoformat())).fetchall():
+                payments.append({"id": pay["id"], "amount": money(pay["amount_cents"]), "date": str(pay["occurred_at"])[:10],
+                                 "description": pay["description"], "from_account": pay["from_account"]})
+        payments_cents = sum(to_cents(Decimal(p["amount"])) for p in payments)
+        actual_cents = total - recurring_forecast_total
+        # Same rule as the account cards: payments and credits settle the oldest bills first.
+        # Everything charged up to this closing, minus everything paid (or credited after the
+        # closing) up to this due date, is what is still open; it can't exceed this bill.
+        period_end_iso = close_date.isoformat()
+        # A bill paid late is still paid: count everything up to today (or up to the due date).
+        settle_until = max((due_date or close_date).isoformat(), date.today().isoformat())
+        charged_through = int(conn.execute(
+            """SELECT COALESCE(SUM(CASE WHEN kind='expense' THEN amount_cents ELSE -amount_cents END),0)
+               FROM transactions WHERE account_id=? AND payment_method='credit' AND substr(occurred_at,1,10)<=?""",
+            (card_id, period_end_iso)).fetchone()[0])
+        if card["account_type"] == "credit_card":
+            charged_through += int(card["initial_balance_cents"] or 0)
+        paid_through = int(conn.execute(
+            "SELECT COALESCE(SUM(amount_cents),0) FROM credit_payments WHERE credit_account_id=? AND substr(occurred_at,1,10)<=?",
+            (card_id, settle_until)).fetchone()[0])
+        credits_after_close = int(conn.execute(
+            """SELECT COALESCE(SUM(amount_cents),0) FROM transactions
+               WHERE account_id=? AND payment_method='credit' AND kind='income'
+                 AND substr(occurred_at,1,10)>? AND substr(occurred_at,1,10)<=?""",
+            (card_id, period_end_iso, settle_until)).fetchone()[0])
+        remaining_cents = max(0, min(total, charged_through + recurring_forecast_total - paid_through - credits_after_close))
+        settled_cents = max(0, total - remaining_cents)
+        closed = close_date.isoformat() < today_iso
+        if closed and remaining_cents == 0 and actual_cents > 0:
+            status = "paid"
+        elif closed:
+            status = "overdue" if due_date and due_date.isoformat() < today_iso else "closed"
+        else:
+            status = "open"
         return {"card": card["name"], "period_start": start_date.isoformat(), "period_end": close_date.isoformat(),
+                "status": status, "payments": payments, "payments_total": money(payments_cents),
+                "remaining": money(remaining_cents), "settled_total": money(settled_cents),
+                "not_yet_charged_total": money(recurring_forecast_total + max(0, scheduled_cents)),
+                "charged_total": money(actual_cents - max(0, scheduled_cents)),
                 "due_date": due_date.isoformat() if due_date else None,
                 "total": money(total), "opening_balance_total": money(opening_total),
                 "actual_total": money(total - recurring_forecast_total),
@@ -2604,7 +2867,7 @@ def copy_budgets(payload: BudgetCopy):
     elif not copied:
         message = f"Os limites de {source_label} já existem neste mês."
     else:
-        message = f"{copied} limite(s) copiado(s) de {source_label}."
+        message = f"{plural(copied, 'limite copiado', 'limites copiados')} de {source_label}."
     return {"copied": copied, "available": int(available), "source_period": f"{source_year:04d}-{source_month:02d}", "message": message}
 
 
@@ -2639,8 +2902,8 @@ def goal_movement(goal_id: int, payload: dict[str, Any] = Body(...)):
     kind = payload.get("kind", "contribution")
     if kind not in ("contribution", "withdrawal"):
         raise HTTPException(status_code=422, detail="Tipo deve ser contribution ou withdrawal.")
-    try: amount = to_cents(Decimal(str(payload.get("amount"))))
-    except Exception: raise HTTPException(status_code=422, detail="Informe um valor válido.")
+    try: amount = to_cents(_positive_money(Decimal(str(payload.get("amount")))))
+    except Exception: raise HTTPException(status_code=422, detail="Informe um valor válido, entre R$ 0,01 e R$ 999.999.999,99.")
     if amount <= 0: raise HTTPException(status_code=422, detail="O valor precisa ser maior que zero.")
     if payload.get("occurred_at"):
         try:
@@ -3542,8 +3805,8 @@ async def import_transactions_csv(file: UploadFile = File(...), account_id: int 
             "INSERT INTO csv_import_batches(account_id,source_hash,file_name,imported_count) VALUES(?,?,?,?)",
             (account_id, source_hash, (file.filename or "")[:255], inserted),
         )
-    message = f"{inserted} lançamento(s) importado(s)."
+    message = f"{plural(inserted, 'lançamento importado', 'lançamentos importados')}."
     if skipped:
-        message += f" {skipped} linha(s) ignorada(s) por não terem tipo income/expense (receita/despesa)."
+        message += f" {plural(skipped, 'linha ignorada', 'linhas ignoradas')} por não ter tipo receita/despesa."
     return {"imported": inserted, "skipped": skipped, "account": account["name"], "already_imported": False,
             "message": message}
